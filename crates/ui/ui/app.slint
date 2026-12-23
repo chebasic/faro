@@ -1,0 +1,672 @@
+// Faro's screen. Lengths are design units of a 1280×800 screen, multiplied by
+// `u`, so it grows evenly on a 1920×1080 dock.
+
+import { AboutSlint } from "std-widgets.slint";
+
+export struct TileData {
+    row: int,
+    column: int,
+    label: string,
+    // "game" or the name of a system card.
+    kind: string,
+    art: image,
+    badge: string,
+    progress: float,
+    busy: bool,
+}
+
+export struct RowData {
+    label: string,
+    value: string,
+    primary: bool,
+    danger: bool,
+    choice: bool,
+    enabled: bool,
+}
+
+export struct Hint {
+    key: string,
+    text: string,
+}
+
+// A card's face, scaled and ringed when it has focus.
+component Card inherits Rectangle {
+    in property <TileData> tile;
+    in property <bool> focused;
+    in property <length> u;
+    in property <duration> motion;
+    callback tapped;
+
+    Rectangle {
+        property <float> grow: root.focused ? 1.12 : 1.0;
+        animate grow { duration: root.motion; easing: cubic-bezier(0.2, 0.9, 0.3, 1.1); }
+        width: parent.width * grow;
+        height: parent.height * grow;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 18 * root.u;
+        background: #20222c;
+        drop-shadow-blur: root.focused ? 30 * root.u : 8 * root.u;
+        drop-shadow-offset-y: root.focused ? 14 * root.u : 3 * root.u;
+        drop-shadow-color: root.focused ? #000000b0 : #00000050;
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            clip: true;
+
+            if tile.kind == "game": Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.tile.art;
+                image-fit: cover;
+            }
+            if tile.kind != "game": Rectangle {
+                background: tile.kind == "account" ? @linear-gradient(160deg, #3d7be0, #23458f)
+                    : tile.kind == "settings" ? @linear-gradient(160deg, #737a8c, #3b404d)
+                    : tile.kind == "about" ? @linear-gradient(160deg, #2e9c8f, #16574f)
+                    : @linear-gradient(160deg, #a3495a, #5c2431);
+
+                Path {
+                    width: 46 * root.u;
+                    height: 46 * root.u;
+                    y: 17 * root.u;
+                    stroke: white;
+                    stroke-width: 3.5 * root.u;
+                    fill: transparent;
+                    viewbox-width: 48;
+                    viewbox-height: 48;
+                    commands: root.tile.kind == "account" ? "M 24 8 A 8 8 0 1 1 23.9 8 Z M 9 42 C 9 24 39 24 39 42"
+                        : root.tile.kind == "settings" ? "M 8 14 L 40 14 M 8 24 L 40 24 M 8 34 L 40 34 M 30 10 L 30 18 M 17 20 L 17 28 M 27 30 L 27 38"
+                        : root.tile.kind == "about" ? "M 24 6 A 18 18 0 1 1 23.9 6 Z M 24 22 L 24 34 M 24 14 L 24 15"
+                        : "M 16 12 A 17 17 0 1 0 32 12 M 24 6 L 24 24";
+                }
+            }
+
+            // The name, over a shade, on every card.
+            Rectangle {
+                y: parent.height - self.height - (root.tile.busy ? 7 * root.u : 0px);
+                height: 38 * root.u;
+                background: tile.kind == "game" ? @linear-gradient(180deg, #00000000, #000000c0) : transparent;
+
+                Text {
+                    text: root.tile.label;
+                    color: white;
+                    font-size: 15 * root.u;
+                    font-weight: 700;
+                    width: parent.width - 16 * root.u;
+                    x: 8 * root.u;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if tile.busy: Rectangle {
+                x: 14 * root.u;
+                y: parent.height - 8 * root.u;
+                width: parent.width - 28 * root.u;
+                height: 4 * root.u;
+                border-radius: 2 * root.u;
+                background: #ffffff40;
+
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.tile.progress;
+                    border-radius: parent.border-radius;
+                    background: white;
+                }
+            }
+            if tile.badge != "": Rectangle {
+                x: parent.width - self.width - 8 * root.u;
+                y: 8 * root.u;
+                width: badge-text.preferred-width + 16 * root.u;
+                height: 22 * root.u;
+                border-radius: self.height / 2;
+                background: #ffd27a;
+
+                badge-text := Text {
+                    text: root.tile.badge;
+                    color: #2a1a00;
+                    font-size: 12 * root.u;
+                    font-weight: 700;
+                }
+            }
+        }
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: root.focused ? 3 * root.u : 1 * root.u;
+            border-color: root.focused ? #ffffff : #ffffff30;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.tapped(); }
+    }
+}
+
+// The hero art behind a piece of glass, placed so it lines up with the screen.
+component Frost inherits Rectangle {
+    in property <image> a;
+    in property <image> b;
+    in property <float> mix;
+    in property <length> screen-width;
+    in property <length> screen-height;
+    in property <length> at-x;
+    in property <length> at-y;
+    clip: true;
+    background: #1a1c26;
+
+    Image {
+        x: -root.at-x;
+        y: -root.at-y;
+        width: root.screen-width;
+        height: root.screen-height;
+        image-fit: cover;
+        source: root.a;
+    }
+    Image {
+        x: -root.at-x;
+        y: -root.at-y;
+        width: root.screen-width;
+        height: root.screen-height;
+        image-fit: cover;
+        source: root.b;
+        opacity: root.mix;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Faro";
+    background: #0b0c12;
+    default-font-size: 18 * root.u;
+    default-font-weight: 400;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 640px;
+    min-height: 400px;
+
+    property <length> u: min(root.width / 1280, root.height / 800);
+
+    // Art: two layers, and `hero-mix` says how much of the second shows.
+    in property <image> hero-a;
+    in property <image> hero-b;
+    in property <image> frost-a;
+    in property <image> frost-b;
+    in property <float> hero-mix;
+    in property <duration> motion: 260ms;
+    property <float> mix-now: root.hero-mix;
+    animate mix-now { duration: root.motion * 1.8; easing: ease-in-out; }
+
+    // The focused game.
+    in property <string> game-title;
+    in property <image> game-logo;
+    in property <bool> has-logo;
+    in property <string> status;
+    in property <string> version;
+    in property <string> detail;
+    in property <float> progress;
+    in property <bool> show-progress;
+    // "", "good", "warn" or "bad".
+    in property <string> tone;
+
+    in property <string> clock;
+    in property <string> account-name;
+    in property <string> initial;
+    in property <bool> account-warning;
+    in property <bool> demo;
+
+    in property <[TileData]> tiles;
+    in property <int> focus-row;
+    in property <int> focus-column;
+    in property <bool> on-capsule;
+    // Cards in the widest row, and in each row the shelf is sized by it.
+    in property <int> columns: 6;
+
+    in property <bool> panel-open;
+    in property <string> panel-title;
+    in property <string> panel-body;
+    in property <string> panel-warning;
+    in property <[RowData]> panel-rows;
+    in property <int> panel-focus;
+    in property <bool> panel-about;
+
+    in property <[Hint]> hints;
+
+    callback key(string);
+    callback tile-tapped(int, int);
+    callback row-tapped(int);
+    callback capsule-tapped;
+    callback hint-tapped(string);
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.UpArrow { root.key("up"); return accept; }
+            if event.text == Key.DownArrow { root.key("down"); return accept; }
+            if event.text == Key.LeftArrow { root.key("left"); return accept; }
+            if event.text == Key.RightArrow { root.key("right"); return accept; }
+            if (event.text == Key.Return || event.text == " ") && !event.repeat { root.key("accept"); return accept; }
+            if (event.text == Key.Escape || event.text == Key.Backspace) && !event.repeat { root.key("back"); return accept; }
+            if (event.text == Key.Tab || event.text == "m") && !event.repeat { root.key("menu"); return accept; }
+            reject
+        }
+    }
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+        source: root.hero-a;
+    }
+    Image {
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+        source: root.hero-b;
+        opacity: root.mix-now;
+    }
+    // Shade behind the title, fading out towards the far corner.
+    Rectangle {
+        background: @linear-gradient(135deg, #000000a0 0%, #00000048 34%, #00000000 56%);
+    }
+
+    // Title, state and version.
+    VerticalLayout {
+        x: 56 * root.u;
+        y: 48 * root.u;
+        width: 620 * root.u;
+        // Fixed, so that wrapped lines have room to grow.
+        height: 460 * root.u;
+        spacing: 10 * root.u;
+        alignment: start;
+
+        if root.has-logo: Image {
+            source: root.game-logo;
+            height: 110 * root.u;
+            width: 440 * root.u;
+            image-fit: contain;
+            horizontal-alignment: left;
+        }
+        if !root.has-logo: Text {
+            text: root.game-title;
+            color: white;
+            font-size: 66 * root.u;
+            font-weight: 800;
+            letter-spacing: -1 * root.u;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10 * root.u;
+            alignment: start;
+
+            Rectangle {
+                width: 12 * root.u;
+
+                Rectangle {
+                    width: 12 * root.u;
+                    height: 12 * root.u;
+                    border-radius: 6 * root.u;
+                    background: root.tone == "good" ? #6ee7a0 : root.tone == "warn" ? #ffd27a : root.tone == "bad" ? #ff8a80 : #c9d1e4;
+                }
+            }
+            Text {
+                text: root.status;
+                color: white;
+                font-size: 26 * root.u;
+                font-weight: 600;
+            }
+            Text {
+                text: root.version;
+                color: #ffffffb0;
+                font-size: 22 * root.u;
+                vertical-alignment: center;
+            }
+        }
+        if root.show-progress: Rectangle {
+            height: 8 * root.u;
+
+            Rectangle {
+                x: 0;
+                width: 460 * root.u;
+                border-radius: 4 * root.u;
+                background: #ffffff38;
+
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.progress;
+                    border-radius: parent.border-radius;
+                    background: white;
+                    animate width { duration: root.motion; }
+                }
+            }
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: #ffffffe0;
+            font-size: 19 * root.u;
+            wrap: word-wrap;
+        }
+    }
+
+    // Clock and account.
+    capsule := Rectangle {
+        height: 52 * root.u;
+        width: capsule-row.preferred-width;
+        x: parent.width - self.width - 40 * root.u;
+        y: 36 * root.u;
+        border-radius: self.height / 2;
+        background: root.on-capsule ? #ffffff : #10121a80;
+        border-width: 1 * root.u;
+        border-color: #ffffff38;
+        drop-shadow-blur: root.on-capsule ? 24 * root.u : 0px;
+        drop-shadow-color: #00000090;
+        drop-shadow-offset-y: root.on-capsule ? 8 * root.u : 0px;
+
+        capsule-row := HorizontalLayout {
+            padding-left: 22 * root.u;
+            padding-right: 8 * root.u;
+            padding-top: 8 * root.u;
+            padding-bottom: 8 * root.u;
+            spacing: 14 * root.u;
+
+            if root.demo: Text {
+                text: "DEMO";
+                color: root.on-capsule ? #8a5a00 : #ffd27a;
+                font-size: 14 * root.u;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.clock;
+                color: root.on-capsule ? #11131a : white;
+                font-size: 20 * root.u;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if root.account-name != "": Text {
+                text: root.account-name;
+                color: root.on-capsule ? #11131a : #ffffffd0;
+                font-size: 17 * root.u;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 36 * root.u;
+                height: 36 * root.u;
+                border-radius: self.width / 2;
+                background: @linear-gradient(160deg, #6d8cff, #a45fd0);
+
+                Text {
+                    text: root.initial;
+                    color: white;
+                    font-size: 18 * root.u;
+                    font-weight: 700;
+                }
+                if root.account-warning: Rectangle {
+                    x: parent.width - self.width + 2 * root.u;
+                    y: -2 * root.u;
+                    width: 13 * root.u;
+                    height: 13 * root.u;
+                    border-radius: self.width / 2;
+                    background: #ffb347;
+                    border-width: 2 * root.u;
+                    border-color: #10121a;
+                }
+            }
+        }
+        TouchArea {
+            clicked => { root.capsule-tapped(); }
+        }
+    }
+
+    // The shelf.
+    property <length> gap: 22 * root.u;
+    property <length> pad: 22 * root.u;
+    property <length> shelf-limit: min(root.width - 80 * root.u, 1200 * root.u);
+    property <length> card-width: (root.shelf-limit - 2 * root.pad - 5 * root.gap) / 6;
+    property <length> card-height: root.card-width * 0.6;
+    property <length> row-height: root.card-height + 2 * root.pad;
+    property <length> shelf-width: root.columns * root.card-width + (root.columns - 1) * root.gap + 2 * root.pad;
+    property <length> shelf-x: (root.width - root.shelf-width) / 2;
+    property <length> shelf-y: root.height - 232 * root.u;
+    // Rows below the first slide up into its place.
+    property <length> scroll: root.focus-row * (root.row-height + 14 * root.u);
+    animate scroll { duration: root.motion; easing: ease-out; }
+
+    Path {
+        width: 34 * root.u;
+        height: 12 * root.u;
+        x: (parent.width - self.width) / 2;
+        y: root.shelf-y - 30 * root.u;
+        stroke: #ffffffb0;
+        stroke-width: 3 * root.u;
+        stroke-line-cap: round;
+        fill: transparent;
+        viewbox-width: 34;
+        viewbox-height: 12;
+        commands: "M 2 10 L 17 2 L 32 10";
+    }
+
+    Frost {
+        x: root.shelf-x;
+        y: root.shelf-y - min(root.scroll, 0px);
+        width: root.shelf-width;
+        height: root.row-height;
+        border-radius: 34 * root.u;
+        a: root.frost-a;
+        b: root.frost-b;
+        mix: root.mix-now;
+        screen-width: root.width;
+        screen-height: root.height;
+        at-x: self.x;
+        at-y: self.y;
+
+        Rectangle {
+            background: #ffffff1c;
+            border-radius: parent.border-radius;
+            border-width: 1 * root.u;
+            border-color: #ffffff40;
+        }
+    }
+
+    for tile in root.tiles: Card {
+        u: root.u;
+        motion: root.motion;
+        tile: tile;
+        focused: !root.on-capsule && tile.row == root.focus-row && tile.column == root.focus-column;
+        width: root.card-width;
+        height: root.card-height;
+        x: root.shelf-x + root.pad + tile.column * (root.card-width + root.gap);
+        y: root.shelf-y + root.pad + tile.row * (root.row-height + 14 * root.u) - root.scroll;
+        // Rows already passed fade away instead of covering the title.
+        visible: tile.row >= root.focus-row;
+        z: self.focused ? 2 : 1;
+        tapped => { root.tile-tapped(tile.row, tile.column); }
+    }
+
+    // A panel over a frosted, dimmed screen.
+    if root.panel-open: Rectangle {
+        z: 10;
+
+        Frost {
+            x: 0;
+            y: 0;
+            a: root.frost-a;
+            b: root.frost-b;
+            mix: root.mix-now;
+            screen-width: root.width;
+            screen-height: root.height;
+            at-x: 0;
+            at-y: 0;
+        }
+        Rectangle { background: #05060cb0; }
+        TouchArea {
+            clicked => { root.hint-tapped("back"); }
+        }
+
+        Rectangle {
+            width: 660 * root.u;
+            height: sheet.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2 - 14 * root.u;
+            border-radius: 34 * root.u;
+            background: #262936e8;
+            border-width: 1 * root.u;
+            border-color: #ffffff30;
+            drop-shadow-blur: 40 * root.u;
+            drop-shadow-color: #000000a0;
+            drop-shadow-offset-y: 16 * root.u;
+
+            // Touches on the panel do not reach the dimmed screen.
+            TouchArea { }
+
+            sheet := VerticalLayout {
+                padding: 36 * root.u;
+                spacing: 12 * root.u;
+
+                Text {
+                    text: root.panel-title;
+                    color: white;
+                    font-size: 34 * root.u;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.panel-body != "": Text {
+                    text: root.panel-body;
+                    color: #ffffffc8;
+                    font-size: 19 * root.u;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.panel-about: HorizontalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        width: 240 * root.u;
+                        height: 88 * root.u;
+                        border-radius: 16 * root.u;
+                        background: #ffffff;
+
+                        AboutSlint {
+                            width: parent.width - 30 * root.u;
+                            height: parent.height - 16 * root.u;
+                        }
+                    }
+                }
+                if root.panel-warning != "": Rectangle {
+                    border-radius: 16 * root.u;
+                    background: #ff8a6a30;
+                    border-width: 1 * root.u;
+                    border-color: #ff9d82a0;
+
+                    VerticalLayout {
+                        padding: 14 * root.u;
+
+                        Text {
+                            text: root.panel-warning;
+                            color: #ffd9cf;
+                            font-size: 19 * root.u;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle { height: 4 * root.u; }
+                for item[index] in root.panel-rows: Rectangle {
+                    property <bool> focused: index == root.panel-focus;
+                    property <color> ink: self.focused ? #11131a : item.danger ? #ffab9f : white;
+                    height: 60 * root.u;
+                    border-radius: 18 * root.u;
+                    background: self.focused ? #ffffff : item.primary ? #ffffff30 : #ffffff14;
+                    opacity: item.enabled ? 1.0 : 0.38;
+
+                    HorizontalLayout {
+                        padding-left: 24 * root.u;
+                        padding-right: 24 * root.u;
+                        spacing: 16 * root.u;
+
+                        Text {
+                            text: item.label;
+                            color: ink;
+                            font-size: 21 * root.u;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-alignment: item.choice ? left : center;
+                            horizontal-stretch: 1;
+                        }
+                        if item.choice: Text {
+                            text: "‹  " + item.value + "  ›";
+                            color: ink;
+                            font-size: 20 * root.u;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    TouchArea {
+                        clicked => { root.row-tapped(index); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Which button does what.
+    Rectangle {
+        z: 20;
+        height: 40 * root.u;
+        width: hint-row.preferred-width;
+        x: parent.width - self.width - 24 * root.u;
+        y: parent.height - self.height - 14 * root.u;
+        border-radius: self.height / 2;
+        background: #0c0d14c0;
+
+        hint-row := HorizontalLayout {
+            padding-left: 8 * root.u;
+            padding-right: 18 * root.u;
+            spacing: 18 * root.u;
+
+            for hint in root.hints: Rectangle {
+                width: pair.preferred-width;
+
+                pair := HorizontalLayout {
+                    spacing: 8 * root.u;
+                    padding-top: 7 * root.u;
+                    padding-bottom: 7 * root.u;
+
+                    Rectangle {
+                        width: 26 * root.u;
+                        height: 26 * root.u;
+                        border-radius: 13 * root.u;
+                        background: #ffffffe0;
+
+                        if hint.key != "menu": Text {
+                            text: hint.key == "accept" ? "A" : "B";
+                            color: #11131a;
+                            font-size: 15 * root.u;
+                            font-weight: 800;
+                        }
+                        // The controller's "three lines" button.
+                        for i in (hint.key == "menu" ? 3 : 0): Rectangle {
+                            x: 7 * root.u;
+                            y: (8 + i * 4.5) * root.u;
+                            width: 12 * root.u;
+                            height: 2 * root.u;
+                            background: #11131a;
+                        }
+                    }
+                    Text {
+                        text: hint.text;
+                        color: white;
+                        font-size: 16 * root.u;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    clicked => { root.hint-tapped(hint.key); }
+                }
+            }
+        }
+    }
+}

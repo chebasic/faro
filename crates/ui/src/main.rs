@@ -1,0 +1,443 @@
+//! Faro's interface. It draws what the engine reports and sends it commands;
+//! see `faro_api`.
+
+mod art;
+mod demo;
+mod format;
+mod input;
+mod nav;
+mod prefs;
+mod screen;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use faro_api::{Backend, Snapshot, State};
+use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+use slint::ComponentHandle;
+
+use crate::nav::{Effect, Input, Nav, Panel};
+
+slint::include_modules!();
+
+const HELP: &str = "\
+faro-ui — interfaz de Faro
+
+  --demo                  motor de demostración: sin red ni disco
+  --state ESTADO          not-installed, working, paused, update, ready,
+                          launching, running o error
+  --account CUENTA        signed-out, signing-in, signed-in, expired o failed
+  --games N               de 1 a 6 juegos en la demostración
+  --freeze                la demostración no avanza
+  --open PANEL            menu, install, account, sign-out, settings o about
+  --press up,down,...     pulsa botones al arrancar: up, down, left, right,
+                          accept, back y menu
+  --reduce-motion         sin animaciones
+  --windowed              en una ventana, no a pantalla completa
+  --screenshot FICHERO    guarda una imagen PNG y sale
+  --size ANCHOxALTO       tamaño para --screenshot (1280x800)
+  --export-art CARPETA    dibuja las imágenes para la biblioteca de Steam y sale
+";
+
+#[derive(Default)]
+struct Args {
+    demo: bool,
+    options: demo::Options,
+    open: Option<String>,
+    press: Vec<Input>,
+    reduce_motion: bool,
+    windowed: bool,
+    screenshot: Option<PathBuf>,
+    size: Option<(u32, u32)>,
+    export_art: Option<PathBuf>,
+}
+
+fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut a = Args {
+        // There is no system convention for this on SteamOS.
+        reduce_motion: std::env::var_os("FARO_REDUCED_MOTION").is_some_and(|v| v != "0"),
+        ..Args::default()
+    };
+    let mut args = args.peekable();
+    while let Some(name) = args.next() {
+        let mut value = || args.next().ok_or(format!("{name} necesita un valor"));
+        match name.as_str() {
+            "--demo" => a.demo = true,
+            "--freeze" => a.options.freeze = true,
+            "--reduce-motion" => a.reduce_motion = true,
+            "--windowed" => a.windowed = true,
+            "--state" => {
+                let v = value()?;
+                a.options.state =
+                    demo::DemoState::parse(&v).ok_or(format!("estado desconocido: {v}"))?;
+            }
+            "--account" => {
+                let v = value()?;
+                if !demo::ACCOUNTS.contains(&v.as_str()) {
+                    return Err(format!("cuenta desconocida: {v}"));
+                }
+                a.options.account = Some(v);
+            }
+            "--games" => {
+                a.options.games = value()?
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=6).contains(n))
+                    .ok_or("--games va de 1 a 6")?;
+            }
+            "--open" => a.open = Some(value()?),
+            "--press" => {
+                a.press = value()?
+                    .split(',')
+                    .map(|v| input_named(v).ok_or(format!("botón desconocido: {v}")))
+                    .collect::<Result<_, _>>()?;
+            }
+            "--screenshot" => a.screenshot = Some(value()?.into()),
+            "--export-art" => a.export_art = Some(value()?.into()),
+            "--size" => {
+                let v = value()?;
+                let size = v
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                a.size = Some(size.ok_or(format!("tamaño no válido: {v}"))?);
+            }
+            "-h" | "--help" => return Err(String::new()),
+            other => return Err(format!("opción desconocida: {other}")),
+        }
+    }
+    Ok(a)
+}
+
+struct App {
+    ui: slint::Weak<AppWindow>,
+    backend: Arc<dyn Backend>,
+    snapshot: Snapshot,
+    nav: Nav,
+    screen: screen::Screen,
+    gate: Option<input::Gate>,
+    focused: bool,
+    active: bool,
+    /// No animations, whatever the preference, to take a picture.
+    still: bool,
+    /// Nothing is written in the demo.
+    keep_preferences: bool,
+}
+
+/// What is worth drawing even at rest.
+fn outline(s: &Snapshot) -> impl PartialEq + '_ {
+    let games: Vec<_> = s
+        .games
+        .iter()
+        .map(|g| (&g.id, std::mem::discriminant(&g.state)))
+        .collect();
+    (games, &s.account)
+}
+
+/// The game reads the same controller and needs the battery more than we do.
+fn resting(focused: bool, s: &Snapshot) -> bool {
+    !focused
+        || s.games
+            .iter()
+            .any(|g| matches!(g.state, State::Launching | State::Running))
+}
+
+impl App {
+    fn show(&mut self) {
+        if let Some(ui) = self.ui.upgrade() {
+            self.screen.show(&ui, &self.nav, &self.snapshot);
+            let now = chrono::Local::now().format("%H:%M").to_string();
+            ui.set_clock(now.into());
+        }
+    }
+
+    fn refresh(&mut self) {
+        let next = self.backend.snapshot();
+        let turned = outline(&next) != outline(&self.snapshot);
+        self.snapshot = next;
+        self.nav.sync(&self.snapshot);
+
+        let active = !resting(self.focused, &self.snapshot);
+        if active != self.active {
+            self.active = active;
+            if let Some(gate) = &self.gate {
+                gate.set(active);
+            }
+        }
+        // At rest only a change of state is drawn: not the progress of a
+        // download, nor the passing minutes.
+        if turned || active {
+            self.show();
+        }
+    }
+
+    fn run(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Send(command) => self.backend.send(command),
+                Effect::Quit => {
+                    let _ = slint::quit_event_loop();
+                }
+                Effect::SavePreferences if self.keep_preferences => prefs::Preferences {
+                    reduce_motion: self.nav.reduce_motion,
+                    region: self.nav.region,
+                }
+                .save(),
+                Effect::SavePreferences => {}
+            }
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            let ms = if self.nav.reduce_motion || self.still {
+                0
+            } else {
+                260
+            };
+            ui.set_motion(ms);
+        }
+        self.refresh();
+        self.show();
+    }
+
+    fn input(&mut self, input: Input) {
+        let effects = self.nav.input(input, &self.snapshot);
+        self.run(effects);
+    }
+}
+
+fn input_named(name: &str) -> Option<Input> {
+    match name {
+        "up" => Some(Input::Up),
+        "down" => Some(Input::Down),
+        "left" => Some(Input::Left),
+        "right" => Some(Input::Right),
+        "accept" => Some(Input::Accept),
+        "back" => Some(Input::Back),
+        "menu" => Some(Input::Menu),
+        _ => None,
+    }
+}
+
+fn open_panel(nav: &mut Nav, name: &str, s: &Snapshot) -> Result<(), String> {
+    let game = s.games.first().map_or(String::new(), |g| g.id.clone());
+    let panel = match name {
+        "menu" => Panel::GameMenu(game),
+        "install" => Panel::Install(game),
+        "account" => Panel::Account,
+        "sign-out" => Panel::ConfirmSignOut,
+        "settings" => Panel::Settings,
+        "about" => Panel::About,
+        _ => return Err(format!("panel desconocido: {name}")),
+    };
+    nav.open(panel, s);
+    nav.sync(s);
+    Ok(())
+}
+
+fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error::Error>> {
+    let ui = AppWindow::new()?;
+    let preferences = if args.demo {
+        prefs::Preferences::default()
+    } else {
+        prefs::Preferences::load()
+    };
+    let snapshot = backend.snapshot();
+    let mut nav = Nav::new(&snapshot);
+    nav.region = preferences.region;
+    nav.reduce_motion = preferences.reduce_motion || args.reduce_motion;
+    if let Some(panel) = &args.open {
+        open_panel(&mut nav, panel, &snapshot)?;
+    }
+    // Art is already in place in the first frame, without fading in.
+    let still = nav.reduce_motion || args.screenshot.is_some();
+    ui.set_motion(if still { 0 } else { 260 });
+    ui.set_demo(args.demo);
+
+    let screen = screen::Screen::new(&ui);
+    let app = Rc::new(RefCell::new(App {
+        ui: ui.as_weak(),
+        backend,
+        snapshot,
+        nav,
+        screen,
+        gate: None,
+        focused: true,
+        active: true,
+        still: args.screenshot.is_some(),
+        keep_preferences: !args.demo,
+    }));
+    app.borrow_mut().show();
+    for &pressed in &args.press {
+        app.borrow_mut().input(pressed);
+    }
+
+    // Callbacks from the window.
+    ui.on_tile_tapped({
+        let app = app.clone();
+        move |row, column| {
+            let app = &mut *app.borrow_mut();
+            let effects = app
+                .nav
+                .tap_tile(row as usize, column as usize, &app.snapshot);
+            app.run(effects);
+        }
+    });
+    ui.on_row_tapped({
+        let app = app.clone();
+        move |index| {
+            let app = &mut *app.borrow_mut();
+            let effects = app.nav.tap_row(index as usize, &app.snapshot);
+            app.run(effects);
+        }
+    });
+    ui.on_capsule_tapped({
+        let app = app.clone();
+        move || {
+            let app = &mut *app.borrow_mut();
+            app.nav.tap_capsule(&app.snapshot);
+            app.show();
+        }
+    });
+    let key = {
+        let app = app.clone();
+        move |name: slint::SharedString| {
+            if let Some(input) = input_named(&name) {
+                app.borrow_mut().input(input);
+            }
+        }
+    };
+    ui.on_key(key.clone());
+    ui.on_hint_tapped(key);
+
+    let timer = slint::Timer::default();
+    if let Some(path) = args.screenshot.clone() {
+        let weak = ui.as_weak();
+        let (width, height) = args.size.unwrap_or((1280, 800));
+        ui.window()
+            .set_size(slint::PhysicalSize::new(width, height));
+        // Time for the window to take its size and draw.
+        timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(900),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    if let Err(e) = save_snapshot(&ui, &path) {
+                        eprintln!("faro-ui: {e}");
+                    }
+                }
+                let _ = slint::quit_event_loop();
+            },
+        );
+    } else {
+        if !args.windowed && !cfg!(target_os = "macos") {
+            ui.window().set_fullscreen(true);
+        }
+        // Keyboard and touch arrive by themselves; the controller does not.
+        let weak = ui.as_weak();
+        let gate = input::start(move |input| {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    let name = match input {
+                        Input::Up => "up",
+                        Input::Down => "down",
+                        Input::Left => "left",
+                        Input::Right => "right",
+                        Input::Accept => "accept",
+                        Input::Back => "back",
+                        Input::Menu => "menu",
+                    };
+                    ui.invoke_key(name.into());
+                }
+            });
+        });
+        app.borrow_mut().gate = Some(gate);
+
+        let watched = app.clone();
+        ui.window().on_winit_window_event(move |_, event| {
+            if let WindowEvent::Focused(focused) = event {
+                let app = watched.clone();
+                let focused = *focused;
+                // Outside the event handler, which may run while the app is borrowed.
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    let mut app = app.borrow_mut();
+                    app.focused = focused;
+                    app.refresh();
+                });
+            }
+            EventResult::Propagate
+        });
+
+        // Ten times a second in use; once a second at rest, to see the game close.
+        let app = app.clone();
+        let mut skipped = 0;
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let mut app = app.borrow_mut();
+                skipped += 1;
+                if app.active || skipped >= 10 {
+                    skipped = 0;
+                    app.refresh();
+                }
+            },
+        );
+    }
+
+    ui.run()?;
+    Ok(())
+}
+
+fn save_snapshot(ui: &AppWindow, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let pixels = ui.window().take_snapshot()?;
+    image::save_buffer(
+        path,
+        pixels.as_bytes(),
+        pixels.width(),
+        pixels.height(),
+        image::ExtendedColorType::Rgba8,
+    )?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args = match parse(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("{message}\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(folder) = &args.export_art {
+        return match art::export(folder) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("faro-ui: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.screenshot.is_some() {
+        // Exact pixels, whatever the screen's density. Set before any thread.
+        std::env::set_var("SLINT_SCALE_FACTOR", "1");
+    }
+
+    let backend: Arc<dyn Backend> = if args.demo {
+        Arc::new(demo::Demo::new(args.options.clone()))
+    } else {
+        // THE REAL ENGINE PLUGS IN HERE: build it and return it as a `Backend`.
+        eprintln!("faro-ui: el motor todavía no está conectado. Prueba con --demo.");
+        return ExitCode::FAILURE;
+    };
+
+    match start(args, backend) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("faro-ui: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

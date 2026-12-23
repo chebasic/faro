@@ -1,0 +1,13 @@
+[package]
+name = "faro-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+faro-api = { path = "../api" }
+flate2 = "1"
+md5 = { version = "0.8", default-features = false }
+rustix = { version = "1", features = ["fs"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }

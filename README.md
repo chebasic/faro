@@ -8,7 +8,8 @@ No es oficial ni tiene relación con Blizzard Entertainment.
 | Crate | Qué hace |
 |---|---|
 | `crates/api` | Contrato entre la interfaz y el motor |
-| `crates/launcher` | Sesión y arranque con Proton. Hoy, prueba técnica por terminal |
+| `crates/engine` | Instala, actualiza y repara el juego desde los servidores de Blizzard |
+| `crates/launcher` | Sesión, arranque con Proton y manejo por terminal |
 | `crates/bridge` | Programa de Windows que entrega la sesión al juego |
 | `crates/ticket` | Ticket de sesión y protocolo del puente |
 

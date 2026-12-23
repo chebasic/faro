@@ -7,7 +7,7 @@ de construir la interfaz:
 2. ¿Cuánto dura esa sesión antes de pedir otro inicio?
 3. ¿Se puede usar el llavero del sistema, también en Modo Juego?
 
-Todavía no instala ni actualiza el juego, y se maneja por terminal.
+También instala, actualiza y repara el juego. Por ahora se maneja por terminal.
 
 > Las condiciones de Blizzard prohíben las herramientas de terceros no
 > autorizadas. Usar Faro podría tener consecuencias para tu cuenta.
@@ -15,8 +15,7 @@ Todavía no instala ni actualiza el juego, y se maneja por terminal.
 ## Qué necesitas
 
 - Proton Experimental, instalado desde Steam.
-- WoW: Forever instalado: una carpeta `World of Warcraft` que contenga
-  `_forever_/Wow.exe`. Ocupa unos 51 GB sin texturas HighRes.
+- Unos 53 GB libres, o 93 GB con las texturas HighRes.
 - `faro` y `faro-bridge.exe` juntos en la misma carpeta. Los genera el flujo
   `build` de GitHub Actions (`faro-steamdeck`).
 
@@ -31,16 +30,25 @@ En Modo Escritorio, abre Konsole en esa carpeta.
    ./faro doctor
    ```
 
-   Si no encuentra el juego, añade `--game` con su carpeta.
+2. Instala el juego en `~/Games/WoW Forever`. Puedes cortar con Ctrl+C y seguir
+   después con el mismo comando:
 
-2. Inicia sesión. Al final pega la dirección que empieza por
+   ```bash
+   ./faro install --language esES
+   ```
+
+   Para usar otra carpeta, como una de la microSD, añade `--game` con su ruta en
+   este y en los demás comandos. La carpeta debe estar vacía. Con
+   `--high-res si` se instalan también las texturas HighRes.
+
+3. Inicia sesión. Al final pega la dirección que empieza por
    `http://localhost:0/?ST=`. Trátala como una contraseña:
 
    ```bash
    ./faro login --region eu
    ```
 
-3. Juega. La primera vez tarda más porque Proton prepara su carpeta:
+4. Juega. La primera vez tarda más porque Proton prepara su carpeta:
 
    ```bash
    ./faro play
@@ -48,19 +56,34 @@ En Modo Escritorio, abre Konsole en esa carpeta.
 
    Al cerrar el juego, responde si entró sin pedirte la contraseña.
 
-4. Repite el paso 3 al cabo de 1, 4, 9 y 24 horas, sin volver a iniciar sesión.
+5. Repite el paso 4 al cabo de 1, 4, 9 y 24 horas, sin volver a iniciar sesión.
    Después mira el resultado:
 
    ```bash
    ./faro status
    ```
 
-5. En Modo Juego, añade `faro` a Steam con `play` como opción de lanzamiento y
+6. En Modo Juego, añade `faro` a Steam con `play` como opción de lanzamiento y
    comprueba que el juego se ve y responde al mando.
+
+## Actualizar y reparar
+
+```bash
+./faro update
+```
+
+```bash
+./faro verify
+```
+
+`verify` lee el juego entero y descarga de nuevo lo dañado. Las actualizaciones
+añaden archivos y aún no borran los que dejan de usarse, así que la carpeta
+crece con el tiempo.
 
 ## Dónde guarda las cosas
 
-Todo está en `~/.local/share/faro`:
+El juego, y en su subcarpeta `.faro` el estado de la instalación, van en la
+carpeta que elijas. Lo demás está en `~/.local/share/faro`:
 
 | Qué | Dónde |
 |---|---|

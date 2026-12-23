@@ -1,5 +1,5 @@
-//! Technical trial of Faro: signs in on Battle.net's page, hands the ticket to
-//! WoW: Forever and measures how long a sign-in lasts.
+//! Faro from a terminal: installs WoW: Forever, signs in on Battle.net's page,
+//! hands the ticket to the game and measures how long a sign-in lasts.
 
 mod launch;
 mod session;
@@ -7,6 +7,8 @@ mod steam;
 #[cfg(test)]
 mod testing;
 
+use faro_api::{Phase, Progress};
+use faro_engine::{Choice, Error, Installation, Pause, Server, Status, Work};
 use faro_ticket::{wipe, Region, Request, Ticket};
 use launch::Launcher;
 use session::{now, private_folder, Sessions};
@@ -19,7 +21,11 @@ use steam::{Proton, Runtime, Steam};
 const HELP: &str = "\
 Faro, prueba técnica
 
-  faro doctor [--game CARPETA]                     comprueba la consola, sin cambiar nada
+  faro doctor  [--game CARPETA]                    comprueba la consola, sin cambiar nada
+  faro install [--game CARPETA] [--language esES] [--region eu|us|kr] [--high-res si]
+                                                   instala WoW: Forever, o sigue si se cortó
+  faro update  [--game CARPETA]                    actualiza el juego
+  faro verify  [--game CARPETA]                    revisa y repara el juego
   faro login  [--region eu|us|kr]                  inicia sesión en la página de Battle.net
   faro play   [--game CARPETA] [--proton NOMBRE]   abre WoW: Forever
   faro status                                      muestra la sesión y los arranques
@@ -40,7 +46,8 @@ fn main() -> ExitCode {
 fn run(arguments: Vec<String>) -> Outcome {
     let (command, options) = arguments.split_first().ok_or(HELP)?;
     let allowed: &[&str] = match command.as_str() {
-        "doctor" => &["--game"],
+        "doctor" | "update" | "verify" => &["--game"],
+        "install" => &["--game", "--language", "--region", "--high-res"],
         "login" => &["--region"],
         "play" => &["--game", "--proton"],
         "status" | "logout" => &[],
@@ -50,6 +57,7 @@ fn run(arguments: Vec<String>) -> Outcome {
     let place = Place::find()?;
     match command.as_str() {
         "doctor" => doctor(&place, &options),
+        "install" | "update" | "verify" => install(&place, &options, command),
         "login" => login(&place, &options),
         "play" => play(&place, &options),
         "status" => status(&place),
@@ -94,6 +102,11 @@ impl Place {
         Sessions::new(self.data.join("session"))
     }
 
+    /// Where Faro installs the game unless told otherwise.
+    fn game(&self) -> PathBuf {
+        self.home.join("Games/WoW Forever")
+    }
+
     fn history(&self) -> PathBuf {
         self.data.join("launches.tsv")
     }
@@ -105,9 +118,12 @@ fn bridge() -> Outcome<PathBuf> {
     if path.is_file() { Ok(path) } else { Err("Falta faro-bridge.exe. Debe estar junto a faro".into()) }
 }
 
-fn game(steam: &Steam, options: &Options) -> Outcome<PathBuf> {
+fn game(place: &Place, steam: &Steam, options: &Options) -> Outcome<PathBuf> {
     if let Some(folder) = options.get("--game") {
         return steam::executable(Path::new(folder));
+    }
+    if let Ok(path) = steam::executable(&place.game()) {
+        return Ok(path);
     }
     match steam.games().as_slice() {
         [] => Err("No encuentro WoW: Forever. Indica su carpeta con --game".into()),
@@ -151,7 +167,72 @@ fn doctor(place: &Place, options: &Options) -> Outcome {
             _ => name,
         });
     }
-    line("Forever", game(&steam, options).map_or_else(|error| error, |path| path.display().to_string()));
+    line("Forever", game(place, &steam, options).map_or_else(|error| error, |path| path.display().to_string()));
+    Ok(())
+}
+
+fn message(error: Error) -> String {
+    match error {
+        Error::Paused => "En pausa".into(),
+        Error::Failed(message) => message,
+    }
+}
+
+fn install(place: &Place, options: &Options, command: &str) -> Outcome {
+    let folder = options.get("--game").map_or_else(|| place.game(), PathBuf::from);
+    let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
+    let (installation, server) = (Installation::new(&folder), Server::default());
+    let status = installation.status().map_err(message)?;
+    let work = match (command, status) {
+        ("verify", _) => Work::Verify,
+        (_, Status::Unfinished(_)) => Work::Resume,
+        ("install", Status::NotInstalled) => Work::Install(Choice {
+            region: options.get("--region").unwrap_or("eu").into(),
+            language: options.get("--language").unwrap_or("esES").into(),
+            high_res: options.get("--high-res") == Some("si"),
+        }),
+        (_, Status::NotInstalled) => return Err(format!("El juego no está instalado en {}", folder.display())),
+        (_, Status::Installed(installed)) => match installation.update(&server).map_err(message)? {
+            Some(release) => {
+                println!("Hay una versión nueva: {}", release.version);
+                Work::Update
+            }
+            None => {
+                println!("WoW: Forever {} ya está al día.", installed.version);
+                return Ok(());
+            }
+        },
+    };
+    println!("Carpeta: {}\nPuedes cortar con Ctrl+C y seguir después con el mismo comando.", folder.display());
+    let terminal = io::stdout().is_terminal();
+    let mut last = None;
+    let mut show = |progress: Progress| {
+        let percent = (progress.done * 100).checked_div(progress.total).unwrap_or(0);
+        if !terminal && last == Some((progress.phase, percent)) {
+            return;
+        }
+        last = Some((progress.phase, percent));
+        let phase = match progress.phase {
+            Phase::Preparing => "Preparando",
+            Phase::Downloading => "Descargando",
+            Phase::Verifying => "Comprobando",
+            Phase::Finishing => "Terminando",
+        };
+        let gigabytes = |bytes: u64| bytes as f64 / 1e9;
+        let line = format!(
+            "{phase:<12}{percent:>3} %  {:.2} de {:.2} GB  {:.1} MB/s",
+            gigabytes(progress.done),
+            gigabytes(progress.total),
+            progress.bytes_per_second as f64 / 1e6
+        );
+        if terminal { print!("\r{line}\x1b[K") } else { println!("{line}") }
+        let _ = io::stdout().flush();
+    };
+    let result = installation.run(work, &server, &Pause::default(), &mut show);
+    if terminal {
+        println!();
+    }
+    println!("WoW: Forever {} está listo.", result.map_err(message)?.version);
     Ok(())
 }
 
@@ -212,7 +293,14 @@ fn play(place: &Place, options: &Options) -> Outcome {
         None => protons.iter().find(|proton| !matches!(proton.runtime, Runtime::Missing(_))).or(protons.first()),
     }
     .ok_or("No encuentro ese Proton. Mira los disponibles con: faro doctor")?;
-    let (bridge, game) = (bridge()?, game(&steam, options)?);
+    let (bridge, game) = (bridge()?, game(place, &steam, options)?);
+    // Faro's own installations are not opened halfway through an update.
+    let installation = Installation::new(game.parent().and_then(Path::parent).ok_or("Carpeta del juego no válida")?);
+    let _in_use = match installation.status().map_err(message)? {
+        Status::NotInstalled => None,
+        Status::Unfinished(_) => return Err("La instalación no ha terminado. Sigue con: faro install".into()),
+        Status::Installed(_) => Some(installation.lock().map_err(message)?),
+    };
     let (ticket, info) = place.sessions().load()?;
 
     private_folder(&place.data)?;

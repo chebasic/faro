@@ -1,0 +1,53 @@
+name: build
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      BRIDGE: target/x86_64-pc-windows-gnu/release/faro-bridge.exe
+      WINEDEBUG: -all
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 wine64 wine
+      - name: Test
+        run: |
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked -p faro-bridge --target x86_64-pc-windows-gnu -- -D warnings
+      - name: Build
+        run: |
+          cargo build --locked --release -p faro --target x86_64-unknown-linux-musl
+          cargo build --locked --release -p faro-bridge --target x86_64-pc-windows-gnu
+      - name: Try the bridge under Wine with a made-up ticket
+        run: |
+          set -o pipefail
+          ask() { printf "$1" | wine "$BRIDGE" | tr -d '\r' | tee /dev/stderr; }
+          wineboot -i; wineserver -w
+          ask 'FARO-1\nstore\nEU-0123456789abcdef0123456789abcdef-123456\nEU\n' | grep -qx 'faro-bridge: ok'
+          wineserver -w   # the next request must read it back from disk
+          ask 'FARO-1\nprobe\n' | grep -qx 'faro-bridge: ok'
+          ask 'FARO-1\nclear\n' | grep -qx 'faro-bridge: ok'
+          (ask 'FARO-1\nprobe\n' || true) | grep -qx 'faro-bridge: no ticket stored'
+      - name: Package
+        run: |
+          mkdir -p dist/faro
+          cp target/x86_64-unknown-linux-musl/release/faro "$BRIDGE" GUIA.md LICENSE NOTICE.md dist/faro/
+          tar -C dist -czf dist/faro.tar.gz faro
+          (cd dist && sha256sum faro.tar.gz | tee faro.tar.gz.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: faro-steamdeck
+          path: |
+            dist/faro.tar.gz
+            dist/faro.tar.gz.sha256

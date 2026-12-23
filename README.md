@@ -18,8 +18,10 @@ Para probarlo en la consola, lee [GUIA.md](GUIA.md).
 
 ## Interfaz
 
-El motor aún no está conectado, así que hoy la interfaz funciona con un motor
-de demostración, sin red ni disco:
+`faro-ui` instala, actualiza, repara y abre el juego. Para iniciar sesión abre
+la página de Battle.net en Chromium, con un perfil aparte que borra al terminar,
+y recoge la sesión de la dirección final. Se escribe con el teclado de Steam.
+Con `--demo` usa un motor de demostración, sin red ni disco:
 
 ```bash
 cargo run -p faro-ui -- --demo

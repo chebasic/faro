@@ -1,4 +1,5 @@
 //! Temporary folders and a stand-in for Blizzard's servers.
+#![allow(clippy::new_without_default)]
 
 use crate::blte::tests::pack;
 use crate::key::Key;

@@ -18,7 +18,6 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("enUS", "English"),
     ("frFR", "Français"),
     ("deDE", "Deutsch"),
-    ("itIT", "Italiano"),
     ("ptBR", "Português (Brasil)"),
     ("ruRU", "Русский"),
     ("koKR", "한국어"),
@@ -488,6 +487,10 @@ impl Nav {
                 return done(Command::Install {
                     game: game_id,
                     folder: self.location.clone(),
+                    region: match s.account {
+                        Account::SignedIn { region, .. } => region,
+                        _ => self.region,
+                    },
                     language: LANGUAGES[self.language].0.into(),
                     high_res: self.high_res,
                 })
@@ -540,7 +543,10 @@ impl Nav {
                         rows.push(row(Id::Cancel, Danger, "Cancelar"));
                     }
                     State::UpdateAvailable { download, .. } => {
-                        let label = format!("Actualizar ({})", format::bytes(*download));
+                        let label = match download {
+                            0 => "Actualizar".into(),
+                            _ => format!("Actualizar ({})", format::bytes(*download)),
+                        };
                         rows.push(row(Id::Update, Primary, label));
                         rows.push(row(Id::Verify, Button, "Verificar archivos"));
                     }
@@ -697,7 +703,9 @@ impl Nav {
             ),
             Account::SigningIn => (
                 "Iniciando sesión…",
-                "Continúa en la página de Battle.net. Este panel cambiará al terminar.".into(),
+                "Toca un campo de la página de Battle.net y abre el teclado con Steam + X. \
+                 La ventana se cerrará sola al terminar."
+                    .into(),
                 String::new(),
                 vec![
                     close("Ocultar"),

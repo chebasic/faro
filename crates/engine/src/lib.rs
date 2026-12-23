@@ -11,10 +11,11 @@ mod key;
 mod manifest;
 mod net;
 mod text;
-#[cfg(test)]
-mod testing;
+/// A made-up game and its server, for the tests of whoever uses this crate.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
-pub use install::{Choice, Installation, Installed, LANGUAGES, PRODUCT, Status, Work};
+pub use install::{Choice, Installation, Installed, LANGUAGES, PRODUCT, Status, Work, free_space};
 pub use net::{Release, Server};
 
 use std::fs::{self, File};

@@ -44,9 +44,15 @@ fi
 
 mkdir -p "$app" "$data/applications"
 # Copiar y renombrar permite actualizar aunque Faro esté abierto.
-cp "$from/faro-ui" "$app/faro-ui.new"
-chmod 755 "$app/faro-ui.new"
-mv -f "$app/faro-ui.new" "$app/faro-ui"
+for file in faro-ui faro faro-bridge.exe; do
+    if [ -f "$from/$file" ]; then
+        cp "$from/$file" "$app/$file.new"
+        chmod 755 "$app/$file.new"
+        mv -f "$app/$file.new" "$app/$file"
+    else
+        echo "Aviso: falta $file. Sin él no se puede iniciar sesión o jugar." >&2
+    fi
+done
 for file in LICENSE NOTICE.md; do
     if [ -f "$here/$file" ]; then
         cp "$here/$file" "$app/"
@@ -57,6 +63,22 @@ done
 cp "$here/$(basename "$0")" "$app/install-steamdeck.sh.new"
 mv -f "$app/install-steamdeck.sh.new" "$app/install-steamdeck.sh"
 "$app/faro-ui" --export-art "$app/art"
+
+# El inicio de sesión necesita un navegador basado en Chromium.
+browser=""
+for id in org.chromium.Chromium com.google.Chrome com.brave.Browser com.microsoft.Edge; do
+    if flatpak info "$id" >/dev/null 2>&1; then
+        browser="$id"
+        break
+    fi
+done
+if [ -z "$browser" ]; then
+    echo "Instalando Chromium, para iniciar sesión en Battle.net…"
+    if ! { flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo &&
+        flatpak install --user -y flathub org.chromium.Chromium; }; then
+        echo "Aviso: no he podido instalar Chromium. Instálalo desde Discover para iniciar sesión." >&2
+    fi
+fi
 
 cat >"$entry" <<END
 [Desktop Entry]

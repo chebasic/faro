@@ -145,12 +145,37 @@ impl Installation {
         Job { place: self, choice, verify, server, pause }.run(&mut meter)
     }
 
+    /// Gives up unfinished work. What was downloaded stays, and serves for the
+    /// next installation or update.
+    pub fn cancel(&self) -> Outcome {
+        if !matches!(self.status()?, Status::Unfinished(_)) {
+            return Ok(());
+        }
+        let _lock = self.lock()?;
+        if self.own("switching").exists() {
+            return fail("Ya solo falta terminar y el juego está a medio cambiar. Reanúdalo");
+        }
+        if self.own("installed").exists() {
+            // The game goes on writing where its indexes say that data ends, so
+            // they must count what has arrived since.
+            let folder = self.root.join("Data/data");
+            Store::open(folder, self.own("journal"), false)?.publish()?;
+        } else {
+            write_file(&self.own("cancelled"), b"")?;
+        }
+        fs::remove_file(self.own("pending"))?;
+        sync_folder(&self.root.join(OWN))
+    }
+
     fn own(&self, name: &str) -> PathBuf {
         self.root.join(OWN).join(name)
     }
 
     /// Nothing of the user's gets mixed with the game.
     fn check_empty(&self) -> Outcome {
+        if self.own("cancelled").exists() {
+            return Ok(());
+        }
         let entries = match fs::read_dir(&self.root) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
             other => other?,
@@ -215,8 +240,7 @@ impl Job<'_> {
             }
         }
         let bytes = missing.iter().map(|file| file.1).sum::<u64>() + changed.iter().map(|file| file.size).sum::<u64>();
-        let free = rustix::fs::statvfs(&self.place.root).map_err(std::io::Error::from)?;
-        let free = free.f_bavail * free.f_frsize;
+        let free = free_space(&self.place.root)?;
         if free < bytes + MARGIN {
             return fail(format!(
                 "Falta espacio: hacen falta {:.1} GB y quedan {:.1} GB",
@@ -417,6 +441,8 @@ impl Job<'_> {
         self.pause.check()?;
         meter.show(Phase::Finishing, 0, 0, 0);
         store.publish()?;
+        // From here on, the game is neither the old one nor the new one.
+        write_file(&self.place.own("switching"), b"")?;
         let (game, staging) = (self.place.root.join(FOLDER), self.place.own("staging"));
         for file in &plan.loose {
             let (from, to) = (staging.join(&file.path), game.join(&file.path));
@@ -438,6 +464,7 @@ impl Job<'_> {
         write_file(&self.place.root.join(".build.info"), self.build_info(release).as_bytes())?;
         let text = format!("{}version = {}\nbuild = {}\n", describe(&self.choice), release.version, release.build);
         write_file(&self.place.own("installed"), text.as_bytes())?;
+        fs::remove_file(self.place.own("switching"))?;
         fs::remove_file(self.place.own("pending"))?;
         sync_folder(&self.place.root.join(OWN))?;
         let _ = fs::remove_dir_all(staging);
@@ -528,6 +555,12 @@ impl Meter<'_> {
         self.started = Instant::now();
         (self.report)(Progress { phase, done: done.min(total), total, bytes_per_second: self.speed });
     }
+}
+
+/// What this user can still write on the disk that holds a folder.
+pub fn free_space(folder: &Path) -> Outcome<u64> {
+    let disk = rustix::fs::statvfs(folder).map_err(std::io::Error::from)?;
+    Ok(disk.f_bavail * disk.f_frsize)
 }
 
 fn read(path: &Path) -> Outcome<Option<String>> {
@@ -649,6 +682,57 @@ mod tests {
         assert!(pauses > 0);
         assert!(complete(&folder, &site));
         assert!(matches!(place.status().unwrap(), Status::Installed(_)));
+    }
+
+    /// Stops the work once some of the download has arrived.
+    fn stop_halfway(place: &Installation, work: Work, site: &Site) {
+        let pause = Pause::default();
+        let mut first = None;
+        let result = place.run(work, &site.server(), &pause, &mut |progress| {
+            if progress.phase == Phase::Downloading && progress.done > *first.get_or_insert(progress.done) {
+                pause.stop();
+            }
+        });
+        assert_eq!(result, Err(Error::Paused));
+    }
+
+    #[test]
+    fn a_cancelled_installation_can_start_again() {
+        let (folder, site) = (Folder::new(), Site::new());
+        site.publish("1.0", 3000);
+        let place = Installation::new(folder.path());
+        stop_halfway(&place, Work::Install(choice()), &site);
+        place.cancel().unwrap();
+        assert_eq!(place.status().unwrap(), Status::NotInstalled);
+        assert!(!folder.path().join("_forever_").exists());
+        run(&place, Work::Install(choice()), &site).unwrap();
+        assert!(complete(&folder, &site));
+    }
+
+    #[test]
+    fn a_cancelled_update_leaves_the_old_game_whole() {
+        let (folder, site) = (Folder::new(), Site::new());
+        site.publish("1.0", 300);
+        let place = Installation::new(folder.path());
+        let old = run(&place, Work::Install(choice()), &site).unwrap();
+        let files = site.stored();
+        site.publish("1.1", 3000);
+        stop_halfway(&place, Work::Update, &site);
+        place.cancel().unwrap();
+        assert_eq!(place.status().unwrap(), Status::Installed(old));
+        assert_eq!(fs::read(folder.path().join("_forever_/Wow.exe")).unwrap(), b"game 1.0");
+        // As the game sees it: from the indexes, without Faro's journal.
+        let store = Store::open(folder.path().join("Data/data"), folder.path().join("unused"), false).unwrap();
+        assert!(files.iter().all(|(key, data)| store.read(*key).is_ok_and(|found| found == *data)));
+        assert_eq!(run(&place, Work::Update, &site).unwrap().version, "1.1");
+        assert!(complete(&folder, &site));
+
+        // Halfway through the change there is no way back.
+        fs::write(place.own("pending"), describe(&choice())).unwrap();
+        fs::write(place.own("switching"), "").unwrap();
+        assert!(place.cancel().is_err());
+        run(&place, Work::Resume, &site).unwrap();
+        assert!(!place.own("switching").exists());
     }
 
     #[test]

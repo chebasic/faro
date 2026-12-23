@@ -1,13 +1,12 @@
 # Faro: prueba técnica en Steam Deck
 
-«Faro» es un nombre provisional. Esta versión responde a tres preguntas antes
-de construir la interfaz:
+«Faro» es un nombre provisional. Esta versión debe responder a tres preguntas:
 
 1. ¿Entra WoW: Forever con la sesión que le entrega Faro?
 2. ¿Cuánto dura esa sesión antes de pedir otro inicio?
 3. ¿Se puede usar el llavero del sistema, también en Modo Juego?
 
-También instala, actualiza y repara el juego. Por ahora se maneja por terminal.
+La interfaz instala, actualiza, repara y abre el juego, e inicia sesión.
 
 > Las condiciones de Blizzard prohíben las herramientas de terceros no
 > autorizadas. Usar Faro podría tener consecuencias para tu cuenta.
@@ -16,12 +15,30 @@ También instala, actualiza y repara el juego. Por ahora se maneja por terminal.
 
 - Proton Experimental, instalado desde Steam.
 - Unos 53 GB libres, o 93 GB con las texturas HighRes.
-- `faro` y `faro-bridge.exe` juntos en la misma carpeta. Los genera el flujo
-  `build` de GitHub Actions (`faro-steamdeck`).
+- El paquete `faro.tar.gz`, que genera el flujo `build` de GitHub Actions
+  (`faro-steamdeck`).
 
-## Pasos
+## Con la interfaz
 
-En Modo Escritorio, abre Konsole en esa carpeta.
+En Modo Escritorio, abre Konsole en la carpeta del paquete.
+
+1. Instala Faro. Al terminar explica cómo añadirlo a Steam:
+
+   ```bash
+   ./install-steamdeck.sh
+   ```
+
+2. Abre Faro, en Modo Juego o en Modo Escritorio, y elige «Cuenta» >
+   «Iniciar sesión en Battle.net». Se abre la página oficial en Chromium (el
+   instalador lo añade si falta). Toca cada campo y escribe con el teclado de
+   Steam (Steam + X). La ventana se cierra sola al terminar.
+
+3. Instala el juego y juega. Puedes cerrar Faro a media descarga: queda en
+   pausa.
+
+## Por terminal
+
+Sirve para medir cuánto dura la sesión.
 
 1. Comprueba la consola. No cambia nada, salvo una entrada de prueba en el
    llavero que borra enseguida:
@@ -63,8 +80,8 @@ En Modo Escritorio, abre Konsole en esa carpeta.
    ./faro status
    ```
 
-6. En Modo Juego, añade `faro` a Steam con `play` como opción de lanzamiento y
-   comprueba que el juego se ve y responde al mando.
+6. En Modo Juego, abre el juego desde Faro y comprueba que se ve, que responde
+   al mando y que el mando vuelve a Faro al cerrarlo.
 
 ## Actualizar y reparar
 

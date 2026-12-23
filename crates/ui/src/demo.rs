@@ -368,6 +368,7 @@ mod tests {
         demo.send(Command::Install {
             game: "wowf".into(),
             folder: "/x".into(),
+            region: Region::Eu,
             language: "esES".into(),
             high_res: false,
         });

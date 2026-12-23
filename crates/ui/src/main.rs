@@ -16,7 +16,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use faro_api::{Backend, Snapshot, State};
+use faro_api::{Account, Backend, Snapshot, State};
+use faro_launcher::{backend::Engine, place::Place};
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
@@ -137,12 +138,15 @@ fn outline(s: &Snapshot) -> impl PartialEq + '_ {
     (games, &s.account)
 }
 
+fn playing(s: &Snapshot) -> bool {
+    s.games
+        .iter()
+        .any(|g| matches!(g.state, State::Launching | State::Running))
+}
+
 /// The game reads the same controller and needs the battery more than we do.
 fn resting(focused: bool, s: &Snapshot) -> bool {
-    !focused
-        || s.games
-            .iter()
-            .any(|g| matches!(g.state, State::Launching | State::Running))
+    !focused || playing(s)
 }
 
 impl App {
@@ -157,6 +161,15 @@ impl App {
     fn refresh(&mut self) {
         let next = self.backend.snapshot();
         let turned = outline(&next) != outline(&self.snapshot);
+        // The game was in front of us. Its end may not bring the focus event
+        // that would make the controller work again.
+        if playing(&self.snapshot) && !playing(&next) {
+            self.focused = true;
+        }
+        // Nor may the end of the sign-in browser.
+        if self.snapshot.account == Account::SigningIn && next.account != Account::SigningIn {
+            self.focused = true;
+        }
         self.snapshot = next;
         self.nav.sync(&self.snapshot);
 
@@ -425,15 +438,24 @@ fn main() -> ExitCode {
         std::env::set_var("SLINT_SCALE_FACTOR", "1");
     }
 
+    let mut engine = None;
     let backend: Arc<dyn Backend> = if args.demo {
         Arc::new(demo::Demo::new(args.options.clone()))
     } else {
-        // THE REAL ENGINE PLUGS IN HERE: build it and return it as a `Backend`.
-        eprintln!("faro-ui: el motor todavía no está conectado. Prueba con --demo.");
-        return ExitCode::FAILURE;
+        match Place::find() {
+            Ok(place) => engine.insert(Arc::new(Engine::new(place))).clone(),
+            Err(e) => {
+                eprintln!("faro-ui: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
     };
 
-    match start(args, backend) {
+    let result = start(args, backend);
+    if let Some(engine) = engine {
+        engine.close();
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("faro-ui: {e}");

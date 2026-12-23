@@ -108,10 +108,10 @@ fn status(game: &Game) -> Status {
         State::UpdateAvailable { version, download } => {
             s.text = "Actualización disponible".into();
             s.tone = "warn";
-            s.detail = format!(
-                "Versión {version} · se descargarán {}",
-                format::bytes(*download)
-            );
+            s.detail = format!("Versión {version}");
+            if *download > 0 {
+                s.detail += &format!(" · se descargarán {}", format::bytes(*download));
+            }
         }
         State::Ready => {
             s.text = "Listo para jugar".into();

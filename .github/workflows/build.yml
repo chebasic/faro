@@ -44,22 +44,19 @@ jobs:
           ask 'FARO-1\nprobe\n' | grep -qx 'faro-bridge: ok'
           ask 'FARO-1\nclear\n' | grep -qx 'faro-bridge: ok'
           (ask 'FARO-1\nprobe\n' || true) | grep -qx 'faro-bridge: no ticket stored'
-      - name: Package
+      - name: Collect
         run: |
-          mkdir -p dist/faro
-          cp target/x86_64-unknown-linux-musl/release/faro "$BRIDGE" GUIA.md LICENSE NOTICE.md dist/faro/
-          tar -C dist -czf dist/faro.tar.gz faro
-          (cd dist && sha256sum faro.tar.gz | tee faro.tar.gz.sha256)
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/faro "$BRIDGE" dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: faro-steamdeck
-          path: |
-            dist/faro.tar.gz
-            dist/faro.tar.gz.sha256
+          name: programs
+          path: dist
 
   # The interface loads the graphics drivers, which a static musl binary cannot.
   # An old Ubuntu keeps the glibc it asks for older than SteamOS's.
-  ui:
+  package:
+    needs: build
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -71,15 +68,21 @@ jobs:
           sudo apt-get install -y pkg-config libfontconfig1-dev libudev-dev
       - name: Build
         run: cargo build --locked --release -p faro-ui --target x86_64-unknown-linux-gnu
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+          path: programs
       - name: Package
         run: |
-          mkdir -p dist/faro-ui
-          cp target/x86_64-unknown-linux-gnu/release/faro-ui scripts/install-steamdeck.sh LICENSE NOTICE.md dist/faro-ui/
-          tar -C dist -czf dist/faro-ui.tar.gz faro-ui
-          (cd dist && sha256sum faro-ui.tar.gz | tee faro-ui.tar.gz.sha256)
+          mkdir -p dist/faro
+          cp target/x86_64-unknown-linux-gnu/release/faro-ui programs/faro programs/faro-bridge.exe dist/faro/
+          cp scripts/install-steamdeck.sh GUIA.md LICENSE NOTICE.md dist/faro/
+          chmod +x dist/faro/faro dist/faro/faro-ui dist/faro/install-steamdeck.sh
+          tar -C dist -czf dist/faro.tar.gz faro
+          (cd dist && sha256sum faro.tar.gz | tee faro.tar.gz.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: faro-ui-steamdeck
+          name: faro-steamdeck
           path: |
-            dist/faro-ui.tar.gz
-            dist/faro-ui.tar.gz.sha256
+            dist/faro.tar.gz
+            dist/faro.tar.gz.sha256

@@ -1,22 +1,17 @@
 //! Faro from a terminal: installs WoW: Forever, signs in on Battle.net's page,
 //! hands the ticket to the game and measures how long a sign-in lasts.
 
-mod launch;
-mod session;
-mod steam;
-#[cfg(test)]
-mod testing;
-
 use faro_api::{Phase, Progress};
-use faro_engine::{Choice, Error, Installation, Pause, Server, Status, Work};
-use faro_ticket::{wipe, Region, Request, Ticket};
-use launch::Launcher;
-use session::{now, private_folder, Sessions};
-use std::fs::{self, OpenOptions};
+use faro_engine::{Choice, Installation, Pause, Server, Status, Work};
+use faro_launcher::place::{game_with, message, Place};
+use faro_launcher::play::{self, Step};
+use faro_launcher::session::{self, now};
+use faro_launcher::steam::{Proton, Runtime, Steam};
+use faro_ticket::{wipe, Region, Ticket};
+use std::fs;
 use std::io::{self, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
-use steam::{Proton, Runtime, Steam};
 
 const HELP: &str = "\
 Faro, prueba técnica
@@ -85,54 +80,8 @@ impl Options {
     }
 }
 
-struct Place {
-    home: PathBuf,
-    data: PathBuf,
-}
-
-impl Place {
-    fn find() -> Outcome<Self> {
-        let folder = |name| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
-        let home = folder("HOME").ok_or("HOME no está definido")?;
-        let data = folder("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share")).join("faro");
-        Ok(Self { home, data })
-    }
-
-    fn sessions(&self) -> Sessions {
-        Sessions::new(self.data.join("session"))
-    }
-
-    /// Where Faro installs the game unless told otherwise.
-    fn game(&self) -> PathBuf {
-        self.home.join("Games/WoW Forever")
-    }
-
-    fn history(&self) -> PathBuf {
-        self.data.join("launches.tsv")
-    }
-}
-
-fn bridge() -> Outcome<PathBuf> {
-    let program = std::env::current_exe().and_then(|path| path.canonicalize()).map_err(|error| error.to_string())?;
-    let path = program.with_file_name("faro-bridge.exe");
-    if path.is_file() { Ok(path) } else { Err("Falta faro-bridge.exe. Debe estar junto a faro".into()) }
-}
-
 fn game(place: &Place, steam: &Steam, options: &Options) -> Outcome<PathBuf> {
-    if let Some(folder) = options.get("--game") {
-        return steam::executable(Path::new(folder));
-    }
-    if let Ok(path) = steam::executable(&place.game()) {
-        return Ok(path);
-    }
-    match steam.games().as_slice() {
-        [] => Err("No encuentro WoW: Forever. Indica su carpeta con --game".into()),
-        [folder] => steam::executable(folder),
-        several => Err(format!(
-            "Hay varias instalaciones. Elige una con --game:\n{}",
-            several.iter().map(|path| format!("  {}", path.display())).collect::<Vec<_>>().join("\n")
-        )),
-    }
+    game_with(place, steam, options.get("--game"))
 }
 
 fn doctor(place: &Place, options: &Options) -> Outcome {
@@ -146,7 +95,7 @@ fn doctor(place: &Place, options: &Options) -> Outcome {
     });
     let game_mode = std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some();
     line("Modo", if game_mode { "Juego" } else { "Escritorio" }.into());
-    line("Puente", bridge().map_or_else(|error| error, |_| "correcto".into()));
+    line("Puente", place.bridge().map_or_else(|error| error, |_| "correcto".into()));
     line("Llavero", if place.sessions().keyring_works() {
         "funciona".into()
     } else {
@@ -169,13 +118,6 @@ fn doctor(place: &Place, options: &Options) -> Outcome {
     }
     line("Forever", game(place, &steam, options).map_or_else(|error| error, |path| path.display().to_string()));
     Ok(())
-}
-
-fn message(error: Error) -> String {
-    match error {
-        Error::Paused => "En pausa".into(),
-        Error::Failed(message) => message,
-    }
 }
 
 fn install(place: &Place, options: &Options, command: &str) -> Outcome {
@@ -203,6 +145,10 @@ fn install(place: &Place, options: &Options, command: &str) -> Outcome {
             }
         },
     };
+    if matches!(work, Work::Install(_)) {
+        // So that the interface finds it too.
+        place.remember_game(&folder)?;
+    }
     println!("Carpeta: {}\nPuedes cortar con Ctrl+C y seguir después con el mismo comando.", folder.display());
     let terminal = io::stdout().is_terminal();
     let mut last = None;
@@ -287,44 +233,15 @@ fn hidden_line(prompt: &str) -> Outcome<String> {
 
 fn play(place: &Place, options: &Options) -> Outcome {
     let steam = Steam::find(&place.home).ok_or("No encuentro Steam")?;
-    let protons = steam.protons();
-    let proton = match options.get("--proton") {
-        Some(name) => protons.iter().find(|proton| proton.name == name),
-        None => protons.iter().find(|proton| !matches!(proton.runtime, Runtime::Missing(_))).or(protons.first()),
-    }
-    .ok_or("No encuentro ese Proton. Mira los disponibles con: faro doctor")?;
-    let (bridge, game) = (bridge()?, game(place, &steam, options)?);
-    // Faro's own installations are not opened halfway through an update.
-    let installation = Installation::new(game.parent().and_then(Path::parent).ok_or("Carpeta del juego no válida")?);
-    let _in_use = match installation.status().map_err(message)? {
-        Status::NotInstalled => None,
-        Status::Unfinished(_) => return Err("La instalación no ha terminado. Sigue con: faro install".into()),
-        Status::Installed(_) => Some(installation.lock().map_err(message)?),
-    };
-    let (ticket, info) = place.sessions().load()?;
-
-    private_folder(&place.data)?;
-    let lock = OpenOptions::new().create(true).append(true).open(place.data.join("lock")).map_err(|e| e.to_string())?;
-    lock.try_lock().map_err(|_| "Faro ya tiene el juego abierto")?;
-    let data = place.data.join("proton");
-    private_folder(&data)?;
-
-    let launcher = Launcher { proton, steam: &steam.root, data: &data, bridge: &bridge, game: &game };
-    println!("Preparando {}…", proton.name);
-    launcher.prepare()?;
-    launcher.ask_bridge(&Request::Store(ticket, info.region))?;
-    let started = now();
-    let age = started.saturating_sub(info.since);
-    println!("Abriendo WoW: Forever con una sesión de hace {}…", duration(age));
-    let result = launcher.play();
-    // Whatever happened, the ticket does not stay in the prefix.
-    let cleared = launcher.ask_bridge(&Request::Clear);
-    let played = now().saturating_sub(started);
-    let status = result?;
-    println!("El juego se ha cerrado tras {} ({status}).", duration(played));
+    let game = game(place, &steam, options)?;
+    let played = play::play(place, &steam, options.get("--proton"), &game, &mut |step| match step {
+        Step::Preparing(proton) => println!("Preparando {proton}…"),
+        Step::Opening(age) => println!("Abriendo WoW: Forever con una sesión de hace {}…", duration(age)),
+    })?;
+    println!("El juego se ha cerrado tras {} ({}).", duration(played.seconds), played.status);
     let entered = if io::stdin().is_terminal() { ask("¿Ha entrado sin pedirte la contraseña? [s/n] ") } else { None };
-    record(&place.history(), started, age, played, entered)?;
-    cleared.map_err(|error| format!("La sesión no se ha borrado de Wine: {error}"))
+    played.record(&place.history(), entered)?;
+    played.cleared
 }
 
 fn ask(question: &str) -> Option<bool> {
@@ -337,17 +254,6 @@ fn ask(question: &str) -> Option<bool> {
         "n" | "no" => Some(false),
         _ => None,
     }
-}
-
-/// Times and an answer only. Nothing here identifies the account.
-fn record(path: &Path, started: u64, age: u64, played: u64, entered: Option<bool>) -> Outcome {
-    let entered = entered.map_or("?", |yes| if yes { "si" } else { "no" });
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|mut file| writeln!(file, "{started}\t{age}\t{played}\t{entered}"))
-        .map_err(|error| format!("No puedo guardar el resultado: {error}"))
 }
 
 fn status(place: &Place) -> Outcome {

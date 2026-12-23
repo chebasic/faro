@@ -68,6 +68,7 @@ pub enum State {
     /// Stopped by the user, or by closing Faro. It resumes where it was.
     Paused(Progress),
     /// Playable once updated.
+    /// `download` is zero while it is not known.
     UpdateAvailable { version: String, download: u64 },
     Ready,
     Launching,
@@ -111,7 +112,8 @@ pub enum Region {
 pub enum Command {
     SignIn(Region),
     SignOut,
-    Install { game: String, folder: PathBuf, language: String, high_res: bool },
+    /// Into one of the locations. The region is the one to play in.
+    Install { game: String, folder: PathBuf, region: Region, language: String, high_res: bool },
     Update(String),
     Verify(String),
     Pause(String),

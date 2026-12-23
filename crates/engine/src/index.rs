@@ -47,7 +47,8 @@ pub fn read(data: &[u8], name: Key) -> Outcome<Vec<Entry>> {
     Ok(entries)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
 pub mod tests {
     use super::*;
 

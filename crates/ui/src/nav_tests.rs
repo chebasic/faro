@@ -193,6 +193,7 @@ fn install_sends_the_chosen_options() {
         Command::Install {
             game: "wowf".into(),
             folder: s.locations[0].path.clone(),
+            region: Region::Eu,
             language: "esMX".into(),
             high_res: false,
         }
@@ -285,5 +286,12 @@ fn every_state_is_reachable_in_the_demo() {
         })
         .snapshot();
         assert!(!s.games.is_empty());
+    }
+}
+
+#[test]
+fn the_engine_has_every_language_on_offer() {
+    for (code, name) in LANGUAGES {
+        assert!(faro_launcher::LANGUAGES.contains(code), "{name}");
     }
 }

@@ -62,7 +62,7 @@ impl Server {
         Self { agent, versions: versions.into(), scheme }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn local(address: &str) -> Self {
         Self::new(&format!("http://{address}/{{region}}"), "http")
     }

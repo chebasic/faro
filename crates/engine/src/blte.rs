@@ -81,7 +81,8 @@ fn chunks(data: &[u8], key: Option<Key>) -> Outcome<Vec<Chunk<'_>>> {
     if rest.is_empty() { Ok(found) } else { damaged() }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
 pub mod tests {
     use super::*;
     use flate2::{Compression, write::ZlibEncoder};

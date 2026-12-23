@@ -530,6 +530,10 @@ impl Names {
     }
 }
 
+/// Between reports. None in tests, which pause on one and may download
+/// everything sooner than that.
+const QUIET: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 100 });
+
 struct Meter<'a> {
     report: &'a mut dyn FnMut(Progress),
     started: Instant,
@@ -549,7 +553,7 @@ impl Meter<'_> {
             self.window = (Instant::now(), moved);
         }
         // Checking small files would otherwise report thousands of times.
-        if done < total && self.started.elapsed() < Duration::from_millis(100) {
+        if done < total && self.started.elapsed() < QUIET {
             return;
         }
         self.started = Instant::now();

@@ -3,7 +3,7 @@
 //! The registry path, value names and DPAPI entropy follow Waypoint (0BSD) and
 //! Scuffle (MIT), which document them. See NOTICE.md.
 
-use faro_ticket::{wipe, Region, Ticket};
+use afk_ticket::{wipe, Region, Ticket};
 use std::ffi::{c_void, CString};
 use std::ptr::{null, null_mut};
 use std::time::{SystemTime, UNIX_EPOCH};

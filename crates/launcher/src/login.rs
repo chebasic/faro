@@ -1,9 +1,9 @@
 //! Signs in on Battle.net's page in a Chromium of its own, and reads the address
-//! it ends at from the browser's debugging port. Faro never touches the page,
+//! it ends at from the browser's debugging port. AFK never touches the page,
 //! so it never sees the password.
 
 use crate::session::private_folder;
-use faro_ticket::{wipe, Ticket};
+use afk_ticket::{wipe, Ticket};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,11 +1,14 @@
-//! Faro's interface. It draws what the engine reports and sends it commands;
-//! see `faro_api`.
+//! AFK's interface. It draws what the engine reports and sends it commands;
+//! see `afk_api`.
 
 mod art;
+mod background;
+mod catalog;
 mod demo;
 mod format;
 mod input;
 mod nav;
+mod notices;
 mod prefs;
 mod screen;
 
@@ -16,17 +19,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use faro_api::{Account, Backend, Snapshot, State};
-use faro_launcher::{backend::Engine, place::Place};
+use afk_api::{Account, Backend, Snapshot, State};
+use afk_launcher::{backend::Engine, place::Place};
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
-use crate::nav::{Effect, Input, Nav, Panel};
+use crate::background::Background;
+use crate::nav::{Effect, Input, Nav, Panel, Top};
 
 slint::include_modules!();
 
 const HELP: &str = "\
-faro-ui — interfaz de Faro
+afk-ui — interfaz de AFK
 
   --demo                  motor de demostración: sin red ni disco
   --state ESTADO          not-installed, working, paused, update, ready,
@@ -34,13 +38,20 @@ faro-ui — interfaz de Faro
   --account CUENTA        signed-out, signing-in, signed-in, expired o failed
   --games N               de 1 a 6 juegos en la demostración
   --freeze                la demostración no avanza
-  --open PANEL            menu, install, account, sign-out, settings o about
+  --open PANEL            system, notices, options, install, account, sign-out,
+                          settings o about
   --press up,down,...     pulsa botones al arrancar: up, down, left, right,
-                          accept, back y menu
+                          accept, back, menu y system
   --reduce-motion         sin animaciones
+  --background FONDO      ember, ember-gold, obsidian-ribbons, obsidian-ribs,
+                          shelter-shadow, shelter-columns, stillness-dunes,
+                          stillness-water, rings o game
+  --splash MS             con --screenshot, ese instante de la presentación
   --windowed              en una ventana, no a pantalla completa
   --screenshot FICHERO    guarda una imagen PNG y sale
   --size ANCHOxALTO       tamaño para --screenshot (1280x800)
+  --fetch-catalog         descarga de Blizzard las imágenes de sus juegos y sale
+  --catalog DIR           usa ese catálogo en vez del descargado
   --export-art CARPETA    dibuja las imágenes para la biblioteca de Steam y sale
 ";
 
@@ -51,16 +62,20 @@ struct Args {
     open: Option<String>,
     press: Vec<Input>,
     reduce_motion: bool,
+    background: Option<Background>,
     windowed: bool,
     screenshot: Option<PathBuf>,
+    splash: Option<u16>,
     size: Option<(u32, u32)>,
     export_art: Option<PathBuf>,
+    fetch_catalog: bool,
+    catalog: Option<PathBuf>,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args {
         // There is no system convention for this on SteamOS.
-        reduce_motion: std::env::var_os("FARO_REDUCED_MOTION").is_some_and(|v| v != "0"),
+        reduce_motion: std::env::var_os("AFK_REDUCED_MOTION").is_some_and(|v| v != "0"),
         ..Args::default()
     };
     let mut args = args.peekable();
@@ -71,6 +86,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--freeze" => a.options.freeze = true,
             "--reduce-motion" => a.reduce_motion = true,
             "--windowed" => a.windowed = true,
+            "--background" => {
+                let v = value()?;
+                a.background =
+                    Some(Background::parse(&v).ok_or(format!("fondo desconocido: {v}"))?);
+            }
             "--state" => {
                 let v = value()?;
                 a.options.state =
@@ -98,7 +118,12 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     .collect::<Result<_, _>>()?;
             }
             "--screenshot" => a.screenshot = Some(value()?.into()),
+            "--splash" => {
+                a.splash = Some(value()?.parse().map_err(|_| "--splash va en milisegundos")?);
+            }
             "--export-art" => a.export_art = Some(value()?.into()),
+            "--fetch-catalog" => a.fetch_catalog = true,
+            "--catalog" => a.catalog = Some(value()?.into()),
             "--size" => {
                 let v = value()?;
                 let size = v
@@ -197,6 +222,7 @@ impl App {
                 Effect::SavePreferences if self.keep_preferences => prefs::Preferences {
                     reduce_motion: self.nav.reduce_motion,
                     region: self.nav.region,
+                    background: self.nav.background,
                 }
                 .save(),
                 Effect::SavePreferences => {}
@@ -229,6 +255,7 @@ fn input_named(name: &str) -> Option<Input> {
         "accept" => Some(Input::Accept),
         "back" => Some(Input::Back),
         "menu" => Some(Input::Menu),
+        "system" => Some(Input::System),
         _ => None,
     }
 }
@@ -236,7 +263,9 @@ fn input_named(name: &str) -> Option<Input> {
 fn open_panel(nav: &mut Nav, name: &str, s: &Snapshot) -> Result<(), String> {
     let game = s.games.first().map_or(String::new(), |g| g.id.clone());
     let panel = match name {
-        "menu" => Panel::GameMenu(game),
+        "system" => Panel::System,
+        "notices" => Panel::Notices,
+        "options" => Panel::GameMenu(game),
         "install" => Panel::Install(game),
         "account" => Panel::Account,
         "sign-out" => Panel::ConfirmSignOut,
@@ -259,6 +288,7 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
     let snapshot = backend.snapshot();
     let mut nav = Nav::new(&snapshot);
     nav.region = preferences.region;
+    nav.background = args.background.unwrap_or(preferences.background);
     nav.reduce_motion = preferences.reduce_motion || args.reduce_motion;
     if let Some(panel) = &args.open {
         open_panel(&mut nav, panel, &snapshot)?;
@@ -305,17 +335,28 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
             app.run(effects);
         }
     });
-    ui.on_capsule_tapped({
+    ui.on_top_tapped({
         let app = app.clone();
-        move || {
+        move |index| {
             let app = &mut *app.borrow_mut();
-            app.nav.tap_capsule(&app.snapshot);
+            let top = match index {
+                0 => Top::System,
+                1 => Top::Notices,
+                _ => Top::Account,
+            };
+            app.nav.tap_top(top, &app.snapshot);
             app.show();
         }
     });
     let key = {
         let app = app.clone();
+        let weak = ui.as_weak();
         move |name: slint::SharedString| {
+            // During the splash a button only hurries it.
+            if let Some(ui) = weak.upgrade().filter(|ui| ui.get_splash_playing()) {
+                ui.invoke_skip_splash();
+                return;
+            }
             if let Some(input) = input_named(&name) {
                 app.borrow_mut().input(input);
             }
@@ -327,6 +368,9 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
     let timer = slint::Timer::default();
     if let Some(path) = args.screenshot.clone() {
         let weak = ui.as_weak();
+        if let Some(at) = args.splash {
+            ui.set_splash_at(at.into());
+        }
         let (width, height) = args.size.unwrap_or((1280, 800));
         ui.window()
             .set_size(slint::PhysicalSize::new(width, height));
@@ -337,7 +381,7 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
             move || {
                 if let Some(ui) = weak.upgrade() {
                     if let Err(e) = save_snapshot(&ui, &path) {
-                        eprintln!("faro-ui: {e}");
+                        eprintln!("afk-ui: {e}");
                     }
                 }
                 let _ = slint::quit_event_loop();
@@ -346,6 +390,9 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
     } else {
         if !args.windowed && !cfg!(target_os = "macos") {
             ui.window().set_fullscreen(true);
+        }
+        if !still {
+            play_splash(&ui);
         }
         // Keyboard and touch arrive by themselves; the controller does not.
         let weak = ui.as_weak();
@@ -361,6 +408,7 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
                         Input::Accept => "accept",
                         Input::Back => "back",
                         Input::Menu => "menu",
+                        Input::System => "system",
                     };
                     ui.invoke_key(name.into());
                 }
@@ -404,6 +452,28 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Plays the splash from the first frame on screen: the time spent opening the
+/// window and loading its images would otherwise eat its beginning.
+fn play_splash(ui: &AppWindow) {
+    ui.set_splash_at(0.0);
+    let weak = ui.as_weak();
+    let mut waiting = true;
+    let notified = ui.window().set_rendering_notifier(move |state, _| {
+        if waiting && matches!(state, slint::RenderingState::AfterRendering) {
+            waiting = false;
+            let weak = weak.clone();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_play_splash();
+                }
+            });
+        }
+    });
+    if notified.is_err() {
+        ui.invoke_play_splash();
+    }
+}
+
 fn save_snapshot(ui: &AppWindow, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let pixels = ui.window().take_snapshot()?;
     image::save_buffer(
@@ -428,7 +498,24 @@ fn main() -> ExitCode {
         return match art::export(folder) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("faro-ui: {e}");
+                eprintln!("afk-ui: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    // A demo shows a catalogue only when asked, to be the same everywhere.
+    let catalogue = args.catalog.clone().or_else(catalog::folder);
+    if args.fetch_catalog {
+        let fetched = catalogue
+            .ok_or_else(|| "no sé dónde guardar el catálogo".to_string())
+            .and_then(|to| catalog::fetch(&to).map(|n| (n, to)));
+        return match fetched {
+            Ok((n, to)) => {
+                println!("{n} juegos en {}", to.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("afk-ui: {e}");
                 ExitCode::FAILURE
             }
         };
@@ -445,11 +532,19 @@ fn main() -> ExitCode {
         match Place::find() {
             Ok(place) => engine.insert(Arc::new(Engine::new(place))).clone(),
             Err(e) => {
-                eprintln!("faro-ui: {e}");
+                eprintln!("afk-ui: {e}");
                 return ExitCode::FAILURE;
             }
         }
     };
+
+    // A screenshot shows what is there, without waiting for the network.
+    let shown = catalogue.filter(|_| !args.demo || args.catalog.is_some());
+    let catalogued = catalog::Catalogued::new(backend, shown.as_deref());
+    if let Some(folder) = shown.filter(|_| args.screenshot.is_none()) {
+        catalogued.fill(folder, catalog::fetch);
+    }
+    let backend: Arc<dyn Backend> = Arc::new(catalogued);
 
     let result = start(args, backend);
     if let Some(engine) = engine {
@@ -458,7 +553,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("faro-ui: {e}");
+            eprintln!("afk-ui: {e}");
             ExitCode::FAILURE
         }
     }

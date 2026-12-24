@@ -87,6 +87,7 @@ fn button(b: Button) -> Option<Input> {
         Button::South => Some(Input::Accept),
         Button::East => Some(Input::Back),
         Button::Start => Some(Input::Menu),
+        Button::Select => Some(Input::System),
         _ => None,
     }
 }
@@ -119,7 +120,7 @@ pub fn start(deliver: impl Fn(Input) + Send + 'static) -> Gate {
     let thread_gate = gate.clone();
     std::thread::spawn(move || match Gilrs::new() {
         Ok(gilrs) => read(gilrs, &thread_gate, deliver),
-        Err(e) => eprintln!("faro-ui: no se puede leer el mando: {e}"),
+        Err(e) => eprintln!("afk-ui: no se puede leer el mando: {e}"),
     });
     gate
 }
@@ -165,7 +166,7 @@ fn read(mut gilrs: Gilrs, gate: &Gate, deliver: impl Fn(Input)) {
         for (input, pressed) in changes.into_iter().flatten() {
             if !pressed {
                 repeater.release(input);
-            } else if matches!(input, Input::Accept | Input::Back | Input::Menu) {
+            } else if matches!(input, Input::Accept | Input::Back | Input::Menu | Input::System) {
                 deliver(input);
             } else if let Some(input) = repeater.press(input, now) {
                 deliver(input);

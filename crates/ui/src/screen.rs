@@ -4,16 +4,39 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use faro_api::{Account, Game, Snapshot, State};
-use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use afk_api::{Account, Game, Snapshot, State};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
-use crate::nav::{self, Nav, RowKind, Tile};
-use crate::{art, format, AppWindow, Hint, RowData, TileData};
+use crate::background::Background;
+use crate::nav::{self, Nav, RowKind, Top};
+use crate::{art, format, AppWindow, Hint, NoticeData, RowData, TileData};
 
-struct Art {
+/// A picture behind everything and its soft copy for the glass.
+#[derive(Clone)]
+struct Backdrop {
     hero: Image,
     frost: Image,
-    tile: Image,
+}
+
+impl Backdrop {
+    fn new(picture: &image::RgbaImage) -> Self {
+        Backdrop {
+            hero: to_slint(picture),
+            frost: to_slint(&art::frosted(picture)),
+        }
+    }
+}
+
+/// What a game's images and a choice of background make, told apart.
+type Layer = (String, afk_api::Artwork, Background, bool);
+
+struct Art {
+    /// The rings in the game's colour, for when it has none.
+    rings: Backdrop,
+    /// The game's own image for its card.
+    /// Whether that image says which game it is.
+    tile: Option<Image>,
+    rings_tile: Image,
     logo: Option<Image>,
 }
 
@@ -25,24 +48,24 @@ fn to_slint(image: &image::RgbaImage) -> Image {
     ))
 }
 
-/// The game's own images, or Faro's drawing for whichever is missing.
-fn load(game: &Game) -> Art {
-    let open = |path: &Option<std::path::PathBuf>| {
-        let path = path.as_ref()?;
-        match image::open(path) {
-            Ok(i) => Some(i.to_rgba8()),
-            Err(e) => {
-                eprintln!("faro-ui: {}: {e}", path.display());
-                None
-            }
+/// The game's own images, or AFK's drawing for whichever is missing.
+fn open(path: &Option<std::path::PathBuf>) -> Option<image::RgbaImage> {
+    let path = path.as_ref()?;
+    match image::open(path) {
+        Ok(i) => Some(i.to_rgba8()),
+        Err(e) => {
+            eprintln!("afk-ui: {}: {e}", path.display());
+            None
         }
-    };
-    let hero = open(&game.artwork.hero).unwrap_or_else(|| art::landscape(&game.id, 1280, 800));
-    let tile = open(&game.artwork.tile).unwrap_or_else(|| art::landscape(&game.id, 352, 212));
+    }
+}
+
+fn load(game: &Game) -> Art {
+    let tile = open(&game.artwork.tile).map(|i| to_slint(&i));
     Art {
-        frost: to_slint(&art::frosted(&hero)),
-        hero: to_slint(&hero),
-        tile: to_slint(&tile),
+        rings: Backdrop::new(&art::backdrop(&game.id, 1280, 800)),
+        tile,
+        rings_tile: to_slint(&art::backdrop(&game.id, 360, 480)),
         logo: open(&game.artwork.logo).map(|i| to_slint(&i)),
     }
 }
@@ -51,9 +74,16 @@ pub struct Screen {
     tiles: Rc<VecModel<TileData>>,
     rows: Rc<VecModel<RowData>>,
     hints: Rc<VecModel<Hint>>,
-    art: HashMap<String, (faro_api::Artwork, Rc<Art>)>,
-    /// Game in each art layer, and whether the second one is showing.
-    layers: [Option<(String, faro_api::Artwork)>; 2],
+    notices: Rc<VecModel<NoticeData>>,
+    art: HashMap<String, (afk_api::Artwork, Rc<Art>)>,
+    /// The pictures of the pack already opened.
+    pictures: HashMap<(Background, bool), Backdrop>,
+    /// The games' own pictures, the last few seen: each is several megabytes.
+    heroes: Vec<(std::path::PathBuf, Backdrop)>,
+    /// The same, small, for the cards.
+    thumbnails: HashMap<Background, Image>,
+    /// What is in each art layer, and whether the second one is showing.
+    layers: [Option<Layer>; 2],
     second: bool,
 }
 
@@ -87,6 +117,10 @@ fn status(game: &Game) -> Status {
         progress: None,
     };
     match &game.state {
+        State::Unavailable => {
+            s.text = "Aún no disponible".into();
+            s.detail = "De momento, AFK solo instala y abre WoW: Forever.".into();
+        }
         State::NotInstalled => {
             s.text = "Sin instalar".into();
             s.detail = format!("Ocupa {}", format::bytes(game.size));
@@ -99,7 +133,7 @@ fn status(game: &Game) -> Status {
         State::Paused(p) => {
             s.text = "En pausa".into();
             s.tone = "warn";
-            s.detail = format::progress(&faro_api::Progress {
+            s.detail = format::progress(&afk_api::Progress {
                 bytes_per_second: 0,
                 ..*p
             });
@@ -150,13 +184,18 @@ impl Screen {
             tiles: Rc::default(),
             rows: Rc::default(),
             hints: Rc::default(),
+            notices: Rc::default(),
             art: HashMap::new(),
+            pictures: HashMap::new(),
+            heroes: Vec::new(),
+            thumbnails: HashMap::new(),
             layers: [None, None],
             second: false,
         };
         ui.set_tiles(ModelRc::from(screen.tiles.clone()));
         ui.set_panel_rows(ModelRc::from(screen.rows.clone()));
         ui.set_hints(ModelRc::from(screen.hints.clone()));
+        ui.set_notices(ModelRc::from(screen.notices.clone()));
         screen
     }
 
@@ -175,7 +214,7 @@ impl Screen {
     pub fn show(&mut self, ui: &AppWindow, nav: &Nav, s: &Snapshot) {
         let focused = s.games.iter().find(|g| g.id == nav.backdrop);
         if let Some(game) = focused {
-            self.backdrop(ui, game);
+            self.backdrop(ui, game, nav.background);
         }
         self.hero(ui, focused);
         self.capsule(ui, &s.account);
@@ -184,21 +223,94 @@ impl Screen {
         self.legend(nav, s);
     }
 
-    /// Cross-fades to the game's art, in the layer that is not showing.
-    fn backdrop(&mut self, ui: &AppWindow, game: &Game) {
-        let key = Some((game.id.clone(), game.artwork.clone()));
+    /// The game's own picture, if it has one.
+    fn own(&mut self, game: &Game) -> Option<Backdrop> {
+        let path = game.artwork.hero.as_ref()?;
+        if let Some((_, hero)) = self.heroes.iter().find(|(p, _)| p == path) {
+            return Some(hero.clone());
+        }
+        let hero = Backdrop::new(&open(&game.artwork.hero)?);
+        if self.heroes.len() == 4 {
+            self.heroes.remove(0);
+        }
+        self.heroes.push((path.clone(), hero.clone()));
+        Some(hero)
+    }
+
+    fn behind(&mut self, game: &Game, background: Background, wide: bool) -> Backdrop {
+        if background == Background::Game {
+            if let Some(hero) = self.own(game) {
+                return hero;
+            }
+        }
+        let background = background.fallback();
+        if let Some(picture) = self.pictures.get(&(background, wide)) {
+            return picture.clone();
+        }
+        if let Some(file) = background.picture(wide) {
+            match image::load_from_memory(file) {
+                Ok(picture) => {
+                    let picture = Backdrop::new(&picture.to_rgba8());
+                    self.pictures.insert((background, wide), picture.clone());
+                    return picture;
+                }
+                Err(e) => eprintln!("afk-ui: {}: {e}", background.name()),
+            }
+        }
+        self.art(game).rings.clone()
+    }
+
+    /// The game's own card; failing that, the chosen picture.
+    fn card(&mut self, game: &Game, background: Background) -> Image {
+        let art = self.art(game);
+        if let Some(tile) = &art.tile {
+            return tile.clone();
+        }
+        if let Some(thumbnail) = self.thumbnails.get(&background) {
+            return thumbnail.clone();
+        }
+        let Some(file) = background.fallback().picture(false) else {
+            return art.rings_tile.clone();
+        };
+        match image::load_from_memory(file) {
+            Ok(picture) => {
+                let small = picture.resize_to_fill(360, 480, image::imageops::FilterType::Triangle);
+                let thumbnail = to_slint(&small.to_rgba8());
+                self.thumbnails.insert(background, thumbnail.clone());
+                thumbnail
+            }
+            Err(e) => {
+                eprintln!("afk-ui: {}: {e}", background.name());
+                art.rings_tile.clone()
+            }
+        }
+    }
+
+    /// Cross-fades to the new background, in the layer that is not showing.
+    fn backdrop(&mut self, ui: &AppWindow, game: &Game, background: Background) {
+        let size = ui.window().size();
+        // Wider than the Deck's 16:10: a television or a monitor.
+        let wide = u64::from(size.width) * 10 > u64::from(size.height) * 17;
+        // A picture of the pack is the same whatever the game.
+        let own = background == Background::Game && game.artwork.hero.is_some();
+        let key: Layer = if !own && background.fallback().picture(wide).is_some() {
+            (String::new(), afk_api::Artwork::default(), background, wide)
+        } else {
+            (game.id.clone(), game.artwork.clone(), background, wide)
+        };
+        let key = Some(key);
         let first = self.layers == [None, None];
         if self.layers[usize::from(self.second)] == key {
             return;
         }
-        let art = self.art(game);
+        let picture = self.behind(game, background, wide);
         let next = !first && !self.second;
         if next {
-            ui.set_hero_b(art.hero.clone());
-            ui.set_frost_b(art.frost.clone());
+            ui.set_hero_b(picture.hero);
+            ui.set_frost_b(picture.frost);
         } else {
-            ui.set_hero_a(art.hero.clone());
-            ui.set_frost_a(art.frost.clone());
+            ui.set_hero_a(picture.hero);
+            ui.set_frost_a(picture.frost);
         }
         self.layers[usize::from(next)] = key;
         self.second = next;
@@ -207,7 +319,7 @@ impl Screen {
 
     fn hero(&mut self, ui: &AppWindow, game: Option<&Game>) {
         let Some(game) = game else {
-            ui.set_game_title("Faro".into());
+            ui.set_game_title("AFK".into());
             ui.set_status("No hay juegos disponibles".into());
             return;
         };
@@ -252,43 +364,40 @@ impl Screen {
         let shelf = Nav::shelf(s);
         let mut tiles = Vec::new();
         for (r, row) in shelf.iter().enumerate() {
-            for (c, tile) in row.iter().enumerate() {
+            for (c, id) in row.iter().enumerate() {
+                let Some(game) = s.games.iter().find(|g| &g.id == id) else {
+                    continue;
+                };
                 let mut data = TileData {
                     row: r as i32,
                     column: c as i32,
+                    // A game's own card carries its logo.
+                    label: match game.artwork.tile {
+                        Some(_) => SharedString::new(),
+                        None => game.title.as_str().into(),
+                    },
+                    art: self.card(game, nav.background),
+                    badge: badge(&game.state).into(),
                     ..TileData::default()
                 };
-                let (kind, label) = match tile {
-                    Tile::Game(id) => {
-                        if let Some(game) = s.games.iter().find(|g| &g.id == id) {
-                            data.art = self.art(game).tile.clone();
-                            data.badge = badge(&game.state).into();
-                            if let State::Working(p) | State::Paused(p) = &game.state {
-                                data.busy = true;
-                                data.progress = format::fraction(p).unwrap_or(0.0);
-                            }
-                            data.label = game.title.as_str().into();
-                        }
-                        ("game", None)
-                    }
-                    Tile::Account => ("account", Some("Cuenta")),
-                    Tile::Settings => ("settings", Some("Ajustes")),
-                    Tile::About => ("about", Some("Acerca de")),
-                    Tile::Quit => ("quit", Some("Salir")),
-                };
-                data.kind = kind.into();
-                if let Some(label) = label {
-                    data.label = label.into();
+                if let State::Working(p) | State::Paused(p) = &game.state {
+                    data.busy = true;
+                    data.progress = format::fraction(p).unwrap_or(0.0);
                 }
                 tiles.push(data);
             }
         }
         fill(&self.tiles, tiles);
         let (r, c) = nav.position();
-        ui.set_columns(shelf.iter().map(Vec::len).max().unwrap_or(1) as i32);
         ui.set_focus_row(r as i32);
         ui.set_focus_column(c as i32);
-        ui.set_on_capsule(nav.on_capsule);
+        ui.set_top_focus(match nav.top {
+            None => -1,
+            Some(Top::System) => 0,
+            Some(Top::Notices) => 1,
+            Some(Top::Account) => 2,
+        });
+        ui.set_unread(nav.notices.unread() as i32);
     }
 
     fn panel(&self, ui: &AppWindow, nav: &Nav, s: &Snapshot) {
@@ -313,6 +422,17 @@ impl Screen {
         ui.set_panel_warning(view.warning.into());
         ui.set_panel_focus(view.focus as i32);
         ui.set_panel_about(view.about);
+        ui.set_panel_side(view.side);
+        let notices = view
+            .notices
+            .iter()
+            .map(|n| NoticeData {
+                title: n.title.as_str().into(),
+                text: n.text.as_str().into(),
+                bad: n.bad,
+            })
+            .collect();
+        fill(&self.notices, notices);
     }
 
     fn legend(&self, nav: &Nav, s: &Snapshot) {
@@ -324,22 +444,24 @@ impl Screen {
         if nav.panel().is_some() {
             hints.push(hint("accept", "Elegir"));
             hints.push(hint("back", "Volver"));
-        } else if nav.on_capsule {
-            hints.push(hint("accept", "Cuenta"));
-        } else if let Tile::Game(id) = nav.tile() {
-            if let Some(game) = s.games.iter().find(|g| &g.id == id) {
+        } else if let Some(top) = nav.top {
+            let label = match top {
+                Top::System => "Menú de AFK",
+                Top::Notices => "Notificaciones",
+                Top::Account => "Cuenta",
+            };
+            hints.push(hint("accept", label));
+        } else {
+            if let Some(game) = s.games.iter().find(|g| g.id == nav.tile()) {
                 let label = nav::primary_label(game, &s.account);
                 if !label.is_empty() {
                     hints.push(hint("accept", label));
                 }
-                // While working, A already opens the options.
-                if !matches!(game.state, State::Working(_)) {
+                if game.state != State::Unavailable {
                     hints.push(hint("menu", "Opciones"));
                 }
             }
-        } else {
-            hints.push(hint("accept", "Abrir"));
-            hints.push(hint("menu", "Ajustes"));
+            hints.push(hint("system", "AFK"));
         }
         fill(&self.hints, hints);
     }

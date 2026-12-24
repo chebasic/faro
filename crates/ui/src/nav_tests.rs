@@ -1,6 +1,6 @@
 use super::*;
 use crate::demo::{self, Demo, DemoState};
-use faro_api::{Backend, Phase, Progress};
+use afk_api::{Backend, Phase, Progress};
 
 fn snapshot(state: State, account: Account, games: usize) -> Snapshot {
     let mut s = Demo::new(demo::Options {
@@ -55,46 +55,122 @@ fn progress() -> Progress {
 }
 
 #[test]
-fn one_game_shares_its_row_with_the_system_cards() {
-    let shelf = Nav::shelf(&snapshot(State::Ready, signed_in(), 1));
-    assert_eq!(shelf.len(), 1);
-    assert_eq!(shelf[0].len(), 5);
-}
-
-#[test]
-fn six_games_leave_the_system_cards_below() {
+fn the_shelf_holds_only_games() {
+    let one = Nav::shelf(&snapshot(State::Ready, signed_in(), 1));
+    assert_eq!(one, vec![vec!["wowf".to_string()]]);
     let s = snapshot(State::Ready, signed_in(), 6);
-    let shelf = Nav::shelf(&s);
-    assert_eq!((shelf.len(), shelf[0].len(), shelf[1].len()), (2, 6, 4));
+    assert_eq!(Nav::shelf(&s).concat().len(), 6);
     let mut nav = Nav::new(&s);
     press(&mut nav, &s, &[Input::Right; 9]);
     assert_eq!(nav.position(), (0, 5));
-    press(&mut nav, &s, &[Input::Down]);
-    assert_eq!(nav.position(), (1, 3));
-    assert_eq!(nav.tile(), &Tile::Quit);
-    press(&mut nav, &s, &[Input::Down, Input::Up]);
-    assert_eq!(nav.position(), (0, 3));
 }
 
 #[test]
-fn the_backdrop_stays_while_a_system_card_has_focus() {
-    let s = snapshot(State::Ready, signed_in(), 1);
+fn a_game_that_is_not_available_does_nothing() {
+    let s = snapshot(State::Unavailable, signed_in(), 1);
     let mut nav = Nav::new(&s);
-    press(&mut nav, &s, &[Input::Right]);
-    assert_eq!(nav.tile(), &Tile::Account);
-    assert_eq!(nav.backdrop, s.games[0].id);
+    assert!(press(&mut nav, &s, &[Input::Accept, Input::Menu]).is_empty());
+    assert!(nav.panel().is_none());
 }
 
 #[test]
-fn up_reaches_the_capsule_and_down_comes_back() {
+fn the_game_and_afk_have_menus_of_their_own() {
+    use RowId::*;
     let s = snapshot(State::Ready, signed_in(), 1);
     let mut nav = Nav::new(&s);
-    press(&mut nav, &s, &[Input::Up]);
-    assert!(nav.on_capsule);
-    press(&mut nav, &s, &[Input::Accept]);
-    assert_eq!(nav.panel(), Some(&Panel::Account));
-    press(&mut nav, &s, &[Input::Back, Input::Down]);
-    assert!(!nav.on_capsule && nav.panel().is_none());
+    press(&mut nav, &s, &[Input::Menu]);
+    assert_eq!(nav.panel(), Some(&Panel::GameMenu("wowf".into())));
+    press(&mut nav, &s, &[Input::Back, Input::System]);
+    assert_eq!(rows(&nav, &s), vec![Account, Settings, About, Quit]);
+    let effects = press(
+        &mut nav,
+        &s,
+        &[Input::Down, Input::Down, Input::Down, Input::Accept],
+    );
+    assert_eq!(effects, vec![Effect::Quit]);
+}
+
+#[test]
+fn a_finished_download_leaves_a_notice() {
+    let working = snapshot(State::Working(progress()), signed_in(), 1);
+    let ready = snapshot(State::Ready, signed_in(), 1);
+    let mut nav = Nav::new(&working);
+    assert!(nav.notices.list().is_empty());
+    nav.sync(&ready);
+    nav.sync(&ready);
+    assert_eq!(nav.notices.unread(), 1);
+    assert_eq!(nav.notices.list()[0].title, "Descarga completada");
+
+    // Opening the menu reads it; it stays until it is cleared.
+    press(
+        &mut nav,
+        &ready,
+        &[Input::Up, Input::Left, Input::Accept],
+    );
+    assert_eq!((nav.notices.unread(), nav.notices.list().len()), (0, 1));
+    let index = rows(&nav, &ready)
+        .iter()
+        .position(|r| *r == RowId::ClearNotices)
+        .expect("row");
+    nav.tap_row(index, &ready);
+    assert!(nav.notices.list().is_empty());
+}
+
+#[test]
+fn cancelled_work_is_not_announced_as_finished() {
+    let working = snapshot(State::Working(progress()), signed_in(), 1);
+    let ready = snapshot(State::Ready, signed_in(), 1);
+    let mut nav = Nav::new(&working);
+    // A on a working game opens its options.
+    press(
+        &mut nav,
+        &working,
+        &[
+            Input::Accept,
+            Input::Down,
+            Input::Accept,
+            Input::Down,
+            Input::Accept,
+        ],
+    );
+    nav.sync(&ready);
+    assert!(nav.notices.list().is_empty());
+}
+
+#[test]
+fn up_reaches_the_top_bar_and_down_comes_back() {
+    let s = snapshot(State::Ready, signed_in(), 1);
+    let mut nav = Nav::new(&s);
+    let cases = [
+        (vec![Input::Up], Top::Account, Panel::Account),
+        (vec![Input::Up, Input::Left], Top::Notices, Panel::Notices),
+        (
+            vec![Input::Up, Input::Left, Input::Left],
+            Top::System,
+            Panel::System,
+        ),
+    ];
+    for (inputs, top, panel) in cases {
+        press(&mut nav, &s, &inputs);
+        assert_eq!(nav.top, Some(top));
+        press(&mut nav, &s, &[Input::Accept]);
+        assert_eq!(nav.panel(), Some(&panel));
+        press(&mut nav, &s, &[Input::Back, Input::Down]);
+        assert!(nav.top.is_none() && nav.panel().is_none());
+    }
+}
+
+#[test]
+fn the_background_is_chosen_in_the_settings() {
+    let s = snapshot(State::Ready, signed_in(), 1);
+    let mut nav = Nav::new(&s);
+    nav.open(Panel::Settings, &s);
+    assert_eq!(nav.background, Background::Game);
+    let effects = nav.input(Input::Right, &s);
+    assert_eq!(effects, vec![Effect::SavePreferences]);
+    assert_eq!(nav.background, Background::Ember);
+    press(&mut nav, &s, &[Input::Left, Input::Left]);
+    assert_eq!(nav.background, Background::Rings);
 }
 
 #[test]
@@ -232,7 +308,7 @@ fn what_does_not_fit_cannot_be_installed() {
 fn cancel_and_sign_out_ask_first() {
     let s = snapshot(State::Working(progress()), signed_in(), 1);
     let mut nav = Nav::new(&s);
-    press(&mut nav, &s, &[Input::Menu, Input::Down, Input::Accept]);
+    press(&mut nav, &s, &[Input::Accept, Input::Down, Input::Accept]);
     assert_eq!(focused_row(&nav, &s), RowId::No);
     let effects = press(&mut nav, &s, &[Input::Down, Input::Accept]);
     assert_eq!(sent(effects), Command::Cancel("wowf".into()));
@@ -250,7 +326,7 @@ fn focus_survives_a_change_of_state() {
     let working = snapshot(State::Working(progress()), signed_in(), 1);
     let ready = snapshot(State::Ready, signed_in(), 1);
     let mut nav = Nav::new(&working);
-    press(&mut nav, &working, &[Input::Menu, Input::Down]);
+    press(&mut nav, &working, &[Input::Accept, Input::Down]);
     assert_eq!(focused_row(&nav, &working), RowId::Cancel);
     nav.sync(&ready);
     assert_eq!(focused_row(&nav, &ready), RowId::Verify);
@@ -260,7 +336,7 @@ fn focus_survives_a_change_of_state() {
     press(
         &mut nav,
         &working,
-        &[Input::Menu, Input::Down, Input::Accept],
+        &[Input::Accept, Input::Down, Input::Accept],
     );
     nav.sync(&ready);
     assert_eq!(nav.panel(), Some(&Panel::GameMenu("wowf".into())));
@@ -274,7 +350,7 @@ fn focus_survives_a_game_that_disappears() {
     press(&mut nav, &six, &[Input::Right; 5]);
     nav.sync(&one);
     let (r, c) = nav.position();
-    assert_eq!(&Nav::shelf(&one)[r][c], nav.tile());
+    assert_eq!(Nav::shelf(&one)[r][c], nav.tile());
 }
 
 #[test]
@@ -292,6 +368,6 @@ fn every_state_is_reachable_in_the_demo() {
 #[test]
 fn the_engine_has_every_language_on_offer() {
     for (code, name) in LANGUAGES {
-        assert!(faro_launcher::LANGUAGES.contains(code), "{name}");
+        assert!(afk_launcher::LANGUAGES.contains(code), "{name}");
     }
 }

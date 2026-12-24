@@ -6,8 +6,8 @@ use crate::place::{message, Place};
 use crate::play::{play, Step};
 use crate::session::Info;
 use crate::steam::{executable, Steam};
-use faro_api::{Account, Artwork, Backend, Command, Game, Phase, Progress, Region, Snapshot, State};
-use faro_engine::{Choice, Error, Installation, Pause, Server, Status, Work, PRODUCT};
+use afk_api::{Account, Artwork, Backend, Command, Game, Phase, Progress, Region, Snapshot, State};
+use afk_engine::{Choice, Error, Installation, Pause, Server, Status, Work, PRODUCT};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -35,7 +35,7 @@ struct Shared {
     closing: Condvar,
     browser: fn(&Path) -> Option<Browser>,
     /// Where to sign in. Replaced in tests.
-    login_url: fn(faro_ticket::Region) -> String,
+    login_url: fn(afk_ticket::Region) -> String,
     /// Held while the browser is open: two would share a profile.
     browsing: Mutex<()>,
 }
@@ -92,7 +92,7 @@ impl Engine {
             inner: Mutex::new(inner),
             closing: Condvar::new(),
             browser,
-            login_url: faro_ticket::Region::login_url,
+            login_url: afk_ticket::Region::login_url,
             browsing: Mutex::new(()),
         });
         shared.settle(&mut shared.lock());
@@ -135,9 +135,9 @@ impl Backend for Engine {
         match &command {
             Command::SignIn(region) if inner.signing.is_none() => {
                 let region = match region {
-                    Region::Eu => faro_ticket::Region::Eu,
-                    Region::Us => faro_ticket::Region::Us,
-                    Region::Kr => faro_ticket::Region::Kr,
+                    Region::Eu => afk_ticket::Region::Eu,
+                    Region::Us => afk_ticket::Region::Us,
+                    Region::Kr => afk_ticket::Region::Kr,
                 };
                 let stop = Arc::new(AtomicBool::new(false));
                 inner.signing = Some(stop.clone());
@@ -317,7 +317,7 @@ impl Shared {
                 }
             })?;
             if let Err(message) = played.record(&self.place.history(), None) {
-                eprintln!("faro: {message}");
+                eprintln!("afk: {message}");
             }
             played.cleared?;
             if !played.status.success() && played.seconds < TOO_SOON {
@@ -332,7 +332,7 @@ impl Shared {
         }
     }
 
-    fn sign_in(&self, region: faro_ticket::Region, stop: &AtomicBool) {
+    fn sign_in(&self, region: afk_ticket::Region, stop: &AtomicBool) {
         let _browsing = self.browsing.lock().unwrap_or_else(PoisonError::into_inner);
         let result = match (self.browser)(&self.place.home) {
             _ if stop.load(Ordering::Relaxed) => return,
@@ -415,9 +415,9 @@ fn account(session: Option<Info>) -> Account {
         Some(info) => Account::SignedIn {
             name: None,
             region: match info.region {
-                faro_ticket::Region::Eu => Region::Eu,
-                faro_ticket::Region::Us => Region::Us,
-                faro_ticket::Region::Kr => Region::Kr,
+                afk_ticket::Region::Eu => Region::Eu,
+                afk_ticket::Region::Us => Region::Us,
+                afk_ticket::Region::Kr => Region::Kr,
             },
         },
     }
@@ -431,8 +431,8 @@ fn progress(phase: Phase) -> Progress {
 mod tests {
     use super::*;
     use crate::testing::{browser, script, Folder, SAMPLE};
-    use faro_engine::testing::Site;
-    use faro_ticket::{Ticket, OK};
+    use afk_engine::testing::Site;
+    use afk_ticket::{Ticket, OK};
     use std::fs;
 
     struct Stage {
@@ -475,7 +475,7 @@ mod tests {
             fs::create_dir_all(root.join(proton).join("files/bin")).unwrap();
             fs::create_dir_all(root.join(".local/share/Steam/steamapps")).unwrap();
             fs::write(root.join(proton).join("toolmanifest.vdf"), "").unwrap();
-            fs::write(root.join("faro-bridge.exe"), "").unwrap();
+            fs::write(root.join("afk-bridge.exe"), "").unwrap();
             script(&self.folder, &format!("{proton}/files/bin/wineserver"), "");
             script(&self.folder, &format!("{proton}/files/bin/wine"), &format!("sed -n 2p >> '{}/asked'\necho '{OK}'", root.display()));
             script(&self.folder, &format!("{proton}/proton"), &format!(
@@ -535,7 +535,8 @@ mod tests {
     #[test]
     fn a_download_survives_closing_and_can_be_cancelled() {
         let stage = Stage::new();
-        stage.site.publish("1.0", 20_000);
+        stage.site.publish("1.0", 300);
+        stage.site.hold(true);
         let engine = stage.engine();
         engine.send(stage.install());
         wait_state(&engine, |state| matches!(state, State::Working(p) if p.phase == Phase::Downloading));
@@ -553,6 +554,7 @@ mod tests {
         engine.send(Command::Cancel(PRODUCT.into()));
         wait_state(&engine, |state| *state == State::NotInstalled);
         // What had arrived serves for the next attempt.
+        stage.site.hold(false);
         engine.send(stage.install());
         wait_state(&engine, |state| *state == State::Ready);
         engine.close();
@@ -588,7 +590,7 @@ mod tests {
     fn sign_in(place: &Place) {
         let ticket = Ticket::parse(SAMPLE).unwrap();
         // No keyring here, so it goes to a file.
-        place.sessions().save(&ticket, faro_ticket::Region::Eu).unwrap();
+        place.sessions().save(&ticket, afk_ticket::Region::Eu).unwrap();
     }
 
     fn installed(stage: &Stage) -> Engine {
@@ -604,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn plays_and_removes_the_session_even_if_faro_closes() {
+    fn plays_and_removes_the_session_even_if_afk_closes() {
         let stage = Stage::new();
         let root = stage.folder.path();
         stage.steam(&format!("while [ ! -e '{}/quit' ]; do sleep 0.02; done", root.display()));

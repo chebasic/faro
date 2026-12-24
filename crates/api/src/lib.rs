@@ -1,4 +1,4 @@
-//! The contract between Faro's interface and its engine.
+//! The contract between AFK's interface and its engine.
 //!
 //! The interface draws the latest [`Snapshot`] and sends [`Command`]s. It never
 //! touches the disk, the network or a credential. The engine never draws.
@@ -63,9 +63,11 @@ pub struct Artwork {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
+    /// Listed, but AFK cannot install or open it yet.
+    Unavailable,
     NotInstalled,
     Working(Progress),
-    /// Stopped by the user, or by closing Faro. It resumes where it was.
+    /// Stopped by the user, or by closing AFK. It resumes where it was.
     Paused(Progress),
     /// Playable once updated.
     /// `download` is zero while it is not known.

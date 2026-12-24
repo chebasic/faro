@@ -51,7 +51,7 @@ impl Server {
             .https_only(scheme == "https")
             .http_status_as_error(false)
             .max_redirects(0)
-            .user_agent("faro")
+            .user_agent("afk")
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             // Long downloads are cut here, and go on with another request.
@@ -85,6 +85,26 @@ impl Server {
             urls: field(&servers, "Servers").unwrap_or_default().into(),
             path: field(&servers, "Path")?.into(),
         })
+    }
+
+    /// The newest launcher catalogue and where its files are.
+    pub(crate) fn catalog(&self, region: &str, pause: &Pause) -> Outcome<(Key, Files)> {
+        let root = self.versions.replace("{region}", region);
+        let files = Files { server: self.clone(), roots: vec![root], pause: pause.clone(), received: Arc::default() };
+        let versions = files.fetch("catalogs/versions", None, |data| text::table(&data))?;
+        // `PUB-N` is the version of the catalogue's format, not a region.
+        let published = versions
+            .iter()
+            .filter_map(|row| Some((row.get("Region")?.strip_prefix("PUB-")?.parse::<u32>().ok()?, row)))
+            .max_by_key(|(number, _)| *number);
+        let Some((_, published)) = published else {
+            return fail("Blizzard no publica su catálogo");
+        };
+        let build = Key::parse(field(published, "BuildConfig")?)?;
+        let servers = self.table("catalogs", "cdns", "Name", region, pause)?;
+        let path = field(&servers, "Path")?;
+        let roots = field(&servers, "Hosts")?.split_whitespace().map(|host| format!("{}://{host}/{path}", self.scheme));
+        Ok((build, Files { server: self.clone(), roots: roots.collect(), pause: pause.clone(), received: Arc::default() }))
     }
 
     fn table(&self, product: &str, name: &str, column: &str, region: &str, pause: &Pause) -> Outcome<Row> {
@@ -132,6 +152,13 @@ impl Files {
 
     pub fn file(&self, key: Key) -> Outcome<Vec<u8>> {
         self.fetch(&format!("data/{}", key.path()), None, |data| blte::verify(&data, key).map(|()| data))
+    }
+
+    /// A file stored as it is, named after its contents.
+    pub fn plain(&self, key: Key) -> Outcome<Vec<u8>> {
+        self.fetch(&format!("data/{}", key.path()), None, |data| {
+            if Key::of(&data) == key { Ok(data) } else { fail(format!("Archivo {key} dañado")) }
+        })
     }
 
     /// Several files of one archive in one request.

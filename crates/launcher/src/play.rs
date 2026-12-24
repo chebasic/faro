@@ -4,8 +4,8 @@ use crate::launch::Launcher;
 use crate::place::{message, Place};
 use crate::session::{now, private_folder};
 use crate::steam::{Runtime, Steam};
-use faro_engine::{Installation, Status};
-use faro_ticket::Request;
+use afk_engine::{Installation, Status};
+use afk_ticket::Request;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
@@ -45,7 +45,7 @@ pub fn play(
             .ok_or("Falta Proton. Instala «Proton Experimental» desde Steam")?,
     };
     let bridge = place.bridge()?;
-    // Faro's own installations are not opened halfway through an update.
+    // AFK's own installations are not opened halfway through an update.
     let installation = Installation::new(game.parent().and_then(Path::parent).ok_or("Carpeta del juego no válida")?);
     let _in_use = match installation.status().map_err(message)? {
         Status::NotInstalled => None,
@@ -56,7 +56,7 @@ pub fn play(
 
     private_folder(&place.data)?;
     let lock = OpenOptions::new().create(true).append(true).open(place.data.join("lock")).map_err(|e| e.to_string())?;
-    lock.try_lock().map_err(|_| "Faro ya tiene el juego abierto")?;
+    lock.try_lock().map_err(|_| "AFK ya tiene el juego abierto")?;
     let data = place.data.join("proton");
     private_folder(&data)?;
 

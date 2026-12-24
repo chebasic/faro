@@ -1,5 +1,5 @@
 //! What the terminal and the interface share: the session, Steam and Proton,
-//! playing, and the engine behind `faro_api::Backend`.
+//! playing, and the engine behind `afk_api::Backend`.
 
 pub mod backend;
 pub mod launch;
@@ -11,4 +11,4 @@ pub mod steam;
 #[cfg(test)]
 mod testing;
 
-pub use faro_engine::LANGUAGES;
+pub use afk_engine::LANGUAGES;

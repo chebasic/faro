@@ -4,12 +4,11 @@
 
 use std::path::PathBuf;
 
-use faro_api::{Account, Command, Game, Location, Region, Snapshot, State};
+use afk_api::{Account, Command, Game, Location, Region, Snapshot, State};
 
+use crate::background::Background;
 use crate::format;
-
-/// Cards in one row of the shelf.
-pub const COLUMNS: usize = 6;
+use crate::notices::{Notice, Notices};
 
 /// Value sent to the engine and name shown.
 pub const LANGUAGES: &[(&str, &str)] = &[
@@ -32,23 +31,36 @@ pub enum Input {
     Right,
     Accept,
     Back,
+    /// The focused game's options.
     Menu,
+    /// AFK's own menu.
+    System,
 }
 
-/// A card on the shelf.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Tile {
-    Game(String),
+/// What can be focused above the shelf, from left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Top {
+    System,
+    Notices,
     Account,
-    Settings,
-    About,
-    Quit,
 }
 
-const SYSTEM: [Tile; 4] = [Tile::Account, Tile::Settings, Tile::About, Tile::Quit];
+impl Top {
+    fn panel(self) -> Panel {
+        match self {
+            Top::System => Panel::System,
+            Top::Notices => Panel::Notices,
+            Top::Account => Panel::Account,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Panel {
+    /// Everything that is AFK's and not a game's.
+    System,
+    /// What happened while the user was not looking.
+    Notices,
     GameMenu(String),
     Install(String),
     ConfirmCancel(String),
@@ -79,6 +91,12 @@ pub enum RowId {
     Yes,
     No,
     ReduceMotion,
+    Background,
+    ClearNotices,
+    Account,
+    Settings,
+    About,
+    Quit,
     Close,
 }
 
@@ -128,6 +146,9 @@ pub struct PanelView {
     pub focus: usize,
     /// Slint's licence asks for its badge on an "about" screen.
     pub about: bool,
+    /// A sheet on the side.
+    pub side: bool,
+    pub notices: Vec<Notice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,16 +167,20 @@ struct Open {
 
 #[derive(Debug, Clone)]
 pub struct Nav {
-    tile: Tile,
+    /// The focused game.
+    tile: String,
+    pub notices: Notices,
     /// Where the tile was, in case it disappears.
     position: (usize, usize),
-    /// Focus is on the clock and account capsule.
-    pub on_capsule: bool,
+    /// Focus is above the shelf.
+    pub top: Option<Top>,
     panels: Vec<Open>,
     /// The game whose art fills the screen.
     pub backdrop: String,
     pub region: Region,
     pub reduce_motion: bool,
+    /// What is behind everything.
+    pub background: Background,
     location: PathBuf,
     language: usize,
     high_res: bool,
@@ -166,15 +191,17 @@ impl Nav {
         let tile = snapshot
             .games
             .first()
-            .map_or(Tile::Account, |g| Tile::Game(g.id.clone()));
+            .map_or(String::new(), |g| g.id.clone());
         let mut nav = Nav {
             tile,
+            notices: Notices::default(),
             position: (0, 0),
-            on_capsule: false,
+            top: None,
             panels: Vec::new(),
             backdrop: String::new(),
             region: Region::Eu,
             reduce_motion: false,
+            background: Background::default(),
             location: PathBuf::new(),
             language: 0,
             high_res: false,
@@ -183,23 +210,16 @@ impl Nav {
         nav
     }
 
-    pub fn shelf(snapshot: &Snapshot) -> Vec<Vec<Tile>> {
-        let games: Vec<Tile> = snapshot
-            .games
-            .iter()
-            .map(|g| Tile::Game(g.id.clone()))
-            .collect();
-        // Few games share the row with the system cards. Otherwise those wait
-        // in a row of their own, peeking below.
-        if games.len() + SYSTEM.len() <= COLUMNS {
-            return vec![games.into_iter().chain(SYSTEM).collect()];
+    /// The cards, all of them games, in one row that scrolls.
+    pub fn shelf(snapshot: &Snapshot) -> Vec<Vec<String>> {
+        let games: Vec<String> = snapshot.games.iter().map(|g| g.id.clone()).collect();
+        if games.is_empty() {
+            return Vec::new();
         }
-        let mut rows: Vec<Vec<Tile>> = games.chunks(COLUMNS).map(<[Tile]>::to_vec).collect();
-        rows.push(SYSTEM.to_vec());
-        rows
+        vec![games]
     }
 
-    pub fn tile(&self) -> &Tile {
+    pub fn tile(&self) -> &str {
         &self.tile
     }
 
@@ -214,9 +234,14 @@ impl Nav {
 
     /// Keeps focus valid after the engine's state changed.
     pub fn sync(&mut self, s: &Snapshot) {
+        self.notices.observe(s);
         let shelf = Self::shelf(s);
         match find(&shelf, &self.tile) {
             Some(position) => self.position = position,
+            None if shelf.is_empty() => {
+                self.position = (0, 0);
+                self.tile.clear();
+            }
             None => {
                 let r = self.position.0.min(shelf.len() - 1);
                 let c = self.position.1.min(shelf[r].len() - 1);
@@ -224,8 +249,8 @@ impl Nav {
                 self.tile = shelf[r][c].clone();
             }
         }
-        if let Tile::Game(id) = &self.tile {
-            self.backdrop = id.clone();
+        if !self.tile.is_empty() {
+            self.backdrop = self.tile.clone();
         }
         if !s.games.iter().any(|g| g.id == self.backdrop) {
             self.backdrop = s.games.first().map_or(String::new(), |g| g.id.clone());
@@ -248,7 +273,7 @@ impl Nav {
 
     pub fn open(&mut self, panel: Panel, s: &Snapshot) {
         let rows = self.content(&panel, s).rows;
-        let preferred = match panel {
+        let preferred = match &panel {
             Panel::Install(_) => Some(RowId::StartInstall),
             // The harmless answer.
             Panel::ConfirmCancel(_) | Panel::ConfirmSignOut => Some(RowId::No),
@@ -260,6 +285,9 @@ impl Nav {
             .or_else(|| rows.iter().position(|r| r.enabled))
             .unwrap_or(0);
         let focus = rows.get(index).map_or(RowId::Close, |r| r.id);
+        if panel == Panel::Notices {
+            self.notices.read();
+        }
         self.panels.push(Open {
             panel,
             focus,
@@ -294,7 +322,7 @@ impl Nav {
         if !self.panels.is_empty() {
             return Vec::new();
         }
-        self.on_capsule = false;
+        self.top = None;
         self.tile = tile.clone();
         self.position = (row, column);
         self.input(Input::Accept, s)
@@ -316,42 +344,64 @@ impl Nav {
         }
     }
 
-    pub fn tap_capsule(&mut self, s: &Snapshot) {
+    /// A touch or click on something above the shelf.
+    pub fn tap_top(&mut self, top: Top, s: &Snapshot) {
         if self.panels.is_empty() {
-            self.on_capsule = true;
-            self.open(Panel::Account, s);
+            self.top = Some(top);
+            self.open(top.panel(), s);
         }
     }
 
     fn home_input(&mut self, input: Input, s: &Snapshot) -> Vec<Effect> {
-        if self.on_capsule {
+        match input {
+            Input::Menu => {
+                if game(s, &self.tile).is_some_and(|g| g.state != State::Unavailable) {
+                    self.open(Panel::GameMenu(self.tile.clone()), s);
+                }
+                return Vec::new();
+            }
+            Input::System => {
+                self.open(Panel::System, s);
+                return Vec::new();
+            }
+            _ => {}
+        }
+        if let Some(top) = self.top {
             match input {
-                Input::Down | Input::Back => self.on_capsule = false,
-                Input::Accept | Input::Menu => self.open(Panel::Account, s),
+                Input::Left => {
+                    self.top = Some(match top {
+                        Top::Account => Top::Notices,
+                        _ => Top::System,
+                    })
+                }
+                Input::Right => {
+                    self.top = Some(match top {
+                        Top::System => Top::Notices,
+                        _ => Top::Account,
+                    })
+                }
+                Input::Down | Input::Back => self.top = None,
+                Input::Accept => self.open(top.panel(), s),
                 _ => {}
             }
             return Vec::new();
         }
+        if input == Input::Up && self.position.0 == 0 {
+            self.top = Some(Top::Account);
+            return Vec::new();
+        }
         let shelf = Self::shelf(s);
+        if shelf.is_empty() {
+            return Vec::new();
+        }
         let (r, c) = self.position;
         let target = match input {
             Input::Left => (r, c.saturating_sub(1)),
             Input::Right => (r, (c + 1).min(shelf[r].len() - 1)),
-            Input::Up if r == 0 => {
-                self.on_capsule = true;
-                return Vec::new();
-            }
             Input::Up => (r - 1, c.min(shelf[r - 1].len() - 1)),
             Input::Down if r + 1 < shelf.len() => (r + 1, c.min(shelf[r + 1].len() - 1)),
-            Input::Down | Input::Back => return Vec::new(),
             Input::Accept => return self.activate_tile(s),
-            Input::Menu => {
-                match &self.tile {
-                    Tile::Game(id) => self.open(Panel::GameMenu(id.clone()), s),
-                    _ => self.open(Panel::Settings, s),
-                }
-                return Vec::new();
-            }
+            Input::Down | Input::Back | Input::Menu | Input::System => return Vec::new(),
         };
         self.position = target;
         self.tile = shelf[target.0][target.1].clone();
@@ -359,21 +409,13 @@ impl Nav {
     }
 
     fn activate_tile(&mut self, s: &Snapshot) -> Vec<Effect> {
-        match self.tile.clone() {
-            Tile::Account => self.open(Panel::Account, s),
-            Tile::Settings => self.open(Panel::Settings, s),
-            Tile::About => self.open(Panel::About, s),
-            Tile::Quit => return vec![Effect::Quit],
-            Tile::Game(id) => {
-                let Some(game) = game(s, &id) else {
-                    return Vec::new();
-                };
-                match primary(game, &s.account) {
-                    Primary::Send(c) => return vec![Effect::Send(c)],
-                    Primary::Open(panel) => self.open(panel, s),
-                    Primary::Nothing => {}
-                }
-            }
+        let Some(game) = game(s, &self.tile) else {
+            return Vec::new();
+        };
+        match primary(game, &s.account) {
+            Primary::Send(c) => return vec![Effect::Send(c)],
+            Primary::Open(panel) => self.open(panel, s),
+            Primary::Nothing => {}
         }
         Vec::new()
     }
@@ -413,7 +455,7 @@ impl Nav {
                     return self.activate_row(r.id, r.kind, s);
                 }
             }
-            Input::Back | Input::Menu => {
+            Input::Back | Input::Menu | Input::System => {
                 self.panels.pop();
             }
         }
@@ -439,6 +481,12 @@ impl Nav {
                 self.region = ALL[cycle(i, ALL.len())];
                 return vec![Effect::SavePreferences];
             }
+            RowId::Background => {
+                let all = Background::ALL;
+                let i = all.iter().position(|b| *b == self.background).unwrap_or(0);
+                self.background = all[cycle(i, all.len())];
+                return vec![Effect::SavePreferences];
+            }
             RowId::ReduceMotion => {
                 self.reduce_motion = !self.reduce_motion;
                 return vec![Effect::SavePreferences];
@@ -457,11 +505,19 @@ impl Nav {
             Panel::GameMenu(g) | Panel::Install(g) | Panel::ConfirmCancel(g) => g.clone(),
             _ => String::new(),
         };
+        if id == RowId::Yes && matches!(panel, Panel::ConfirmCancel(_)) {
+            self.notices.cancel(&game_id);
+        }
         let mut done = |command: Command| {
             self.panels.clear();
             vec![Effect::Send(command)]
         };
         match id {
+            RowId::ClearNotices => self.notices.clear(),
+            RowId::Account => self.open(Panel::Account, s),
+            RowId::Settings => self.open(Panel::Settings, s),
+            RowId::About => self.open(Panel::About, s),
+            RowId::Quit => return vec![Effect::Quit],
             RowId::Play => {
                 if matches!(s.account, Account::SignedIn { .. }) {
                     return done(Command::Play(game_id));
@@ -516,7 +572,8 @@ impl Nav {
             | RowId::Language
             | RowId::HighRes
             | RowId::Region
-            | RowId::ReduceMotion => {}
+            | RowId::ReduceMotion
+            | RowId::Background => {}
         }
         Vec::new()
     }
@@ -526,6 +583,36 @@ impl Nav {
         use RowKind::{Button, Danger, Primary};
         let close = || row(Id::Close, Button, "Cerrar");
         match panel {
+            Panel::System => PanelView {
+                title: "AFK".into(),
+                rows: vec![
+                    row(Id::Account, Button, "Cuenta"),
+                    row(Id::Settings, Button, "Ajustes"),
+                    row(Id::About, Button, "Acerca de"),
+                    row(Id::Quit, Danger, "Salir"),
+                ],
+                side: true,
+                ..PanelView::default()
+            },
+            Panel::Notices => {
+                let mut rows = Vec::new();
+                if !self.notices.list().is_empty() {
+                    rows.push(row(Id::ClearNotices, Button, "Borrar avisos"));
+                }
+                rows.push(close());
+                PanelView {
+                    title: "Notificaciones".into(),
+                    body: if self.notices.list().is_empty() {
+                        "No hay avisos.".into()
+                    } else {
+                        String::new()
+                    },
+                    rows,
+                    side: true,
+                    notices: self.notices.list().to_vec(),
+                    ..PanelView::default()
+                }
+            }
             Panel::GameMenu(id) => {
                 let Some(g) = game(s, id) else {
                     return PanelView::default();
@@ -533,6 +620,7 @@ impl Nav {
                 let mut rows = Vec::new();
                 let mut warning = String::new();
                 match &g.state {
+                    State::Unavailable => {}
                     State::NotInstalled => rows.push(row(Id::Install, Primary, "Instalar")),
                     State::Working(_) => {
                         rows.push(row(Id::Pause, Primary, "Pausar"));
@@ -603,7 +691,10 @@ impl Nav {
             },
             Panel::Settings => PanelView {
                 title: "Ajustes".into(),
+                // On the side, so that the background shows as it changes.
+                side: true,
                 rows: vec![
+                    choice(Id::Background, "Fondo", self.background.title()),
                     choice(
                         Id::ReduceMotion,
                         "Reducir movimiento",
@@ -614,9 +705,9 @@ impl Nav {
                 ..PanelView::default()
             },
             Panel::About => PanelView {
-                title: "Acerca de Faro".into(),
+                title: "Acerca de AFK".into(),
                 body: format!(
-                    "Faro {} es software libre con licencia MIT. No es oficial ni tiene \
+                    "AFK {} es software libre con licencia MIT. No es oficial ni tiene \
                      relación con Blizzard Entertainment.\nLa interfaz usa Slint:",
                     env!("CARGO_PKG_VERSION")
                 ),
@@ -689,7 +780,7 @@ impl Nav {
         use RowKind::{Button, Danger, Primary};
         let region = || choice(Id::Region, "Región", format::region(self.region));
         let close = |label: &str| row(Id::Close, Button, label);
-        let private = "Se abrirá la página de Battle.net. Faro nunca ve tu contraseña.".to_string();
+        let private = "Se abrirá la página de Battle.net. AFK nunca ve tu contraseña.".to_string();
         let (title, body, warning, rows) = match account {
             Account::SignedOut => (
                 "Iniciar sesión",
@@ -764,6 +855,7 @@ pub enum Primary {
 pub fn primary(game: &Game, account: &Account) -> Primary {
     let id = game.id.clone();
     match &game.state {
+        State::Unavailable => Primary::Nothing,
         State::NotInstalled => Primary::Open(Panel::Install(id)),
         State::Working(_) => Primary::Open(Panel::GameMenu(id)),
         State::Paused(_) => Primary::Send(Command::Resume(id)),
@@ -780,6 +872,7 @@ pub fn primary(game: &Game, account: &Account) -> Primary {
 /// The name of that action, for the legend of buttons.
 pub fn primary_label(game: &Game, account: &Account) -> &'static str {
     match &game.state {
+        State::Unavailable => "",
         State::NotInstalled => "Instalar",
         State::Working(_) => "Pausar o cancelar",
         State::Paused(_) => "Reanudar",
@@ -795,7 +888,7 @@ fn game<'a>(s: &'a Snapshot, id: &str) -> Option<&'a Game> {
     s.games.iter().find(|g| g.id == id)
 }
 
-fn find(shelf: &[Vec<Tile>], tile: &Tile) -> Option<(usize, usize)> {
+fn find(shelf: &[Vec<String>], tile: &str) -> Option<(usize, usize)> {
     shelf
         .iter()
         .enumerate()
@@ -814,7 +907,7 @@ fn applies(panel: &Panel, s: &Snapshot) -> bool {
             )
         }),
         Panel::ConfirmSignOut => matches!(s.account, Account::SignedIn { .. }),
-        Panel::Account | Panel::Settings | Panel::About => true,
+        Panel::System | Panel::Notices | Panel::Account | Panel::Settings | Panel::About => true,
     }
 }
 

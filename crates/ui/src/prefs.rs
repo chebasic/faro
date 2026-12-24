@@ -1,14 +1,17 @@
-//! The two choices the interface remembers by itself. Nothing about the
+//! The choices the interface remembers by itself. Nothing about the
 //! account or the games, which belong to the engine.
 
 use std::path::PathBuf;
 
-use faro_api::Region;
+use afk_api::Region;
+
+use crate::background::Background;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Preferences {
     pub reduce_motion: bool,
     pub region: Region,
+    pub background: Background,
 }
 
 impl Default for Preferences {
@@ -16,15 +19,20 @@ impl Default for Preferences {
         Preferences {
             reduce_motion: false,
             region: Region::Eu,
+            background: Background::default(),
         }
     }
 }
 
-fn file() -> Option<PathBuf> {
-    let data = std::env::var_os("XDG_DATA_HOME")
+/// The user's data folder, as the XDG convention has it.
+pub fn data() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?;
-    Some(data.join("faro/ui.conf"))
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
+}
+
+fn file() -> Option<PathBuf> {
+    Some(data()?.join("faro/ui.conf"))
 }
 
 impl Preferences {
@@ -35,6 +43,9 @@ impl Preferences {
                 Some(("reduce_motion", v)) => p.reduce_motion = v == "1",
                 Some(("region", "us")) => p.region = Region::Us,
                 Some(("region", "kr")) => p.region = Region::Kr,
+                Some(("background", v)) => {
+                    p.background = Background::parse(v).unwrap_or_default();
+                }
                 _ => {}
             }
         }
@@ -48,8 +59,9 @@ impl Preferences {
             Region::Kr => "kr",
         };
         format!(
-            "reduce_motion={}\nregion={region}\n",
-            u8::from(self.reduce_motion)
+            "reduce_motion={}\nregion={region}\nbackground={}\n",
+            u8::from(self.reduce_motion),
+            self.background.name()
         )
     }
 
@@ -66,7 +78,7 @@ impl Preferences {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&file, self.text()));
         if let Err(e) = written {
-            eprintln!("faro-ui: {}: {e}", file.display());
+            eprintln!("afk-ui: {}: {e}", file.display());
         }
     }
 }
@@ -80,6 +92,7 @@ mod tests {
         let p = Preferences {
             reduce_motion: true,
             region: Region::Kr,
+            background: Background::StillnessWater,
         };
         assert_eq!(Preferences::parse(&p.text()), p);
         assert_eq!(Preferences::parse("garbage"), Preferences::default());

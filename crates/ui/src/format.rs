@@ -1,6 +1,6 @@
 //! Texts for numbers, in Spanish.
 
-use faro_api::{Phase, Progress, Region};
+use afk_api::{Phase, Progress, Region};
 
 /// Decimal units, as disks and Steam report them, with a decimal comma.
 pub fn bytes(n: u64) -> String {

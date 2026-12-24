@@ -1,14 +1,13 @@
-// Faro's screen. Lengths are design units of a 1280×800 screen, multiplied by
+// AFK's screen. Lengths are design units of a 1280×800 screen, multiplied by
 // `u`, so it grows evenly on a 1920×1080 dock.
 
 import { AboutSlint } from "std-widgets.slint";
+import { Splash, SplashScript } from "splash.slint";
 
 export struct TileData {
     row: int,
     column: int,
     label: string,
-    // "game" or the name of a system card.
-    kind: string,
     art: image,
     badge: string,
     progress: float,
@@ -24,9 +23,77 @@ export struct RowData {
     enabled: bool,
 }
 
+export struct NoticeData {
+    title: string,
+    text: string,
+    bad: bool,
+}
+
 export struct Hint {
     key: string,
     text: string,
+}
+
+// Light caught on the edge of a piece of glass: bright where it enters and,
+// fainter, where it leaves.
+component Rim inherits Rectangle {
+    in property <float> strength: 1.0;
+    border-width: 1.2px;
+    border-color: @linear-gradient(155deg,
+        rgba(255, 255, 255, 0.70 * root.strength) 0%,
+        rgba(255, 255, 255, 0.14 * root.strength) 30%,
+        rgba(255, 255, 255, 0.05 * root.strength) 65%,
+        rgba(255, 255, 255, 0.38 * root.strength) 100%);
+}
+
+// A piece of glass over the hero art: the art behind it, blurred and slightly
+// magnified as through a lens, a clear tint and a lit edge.
+component Glass inherits Rectangle {
+    in property <image> a;
+    in property <image> b;
+    in property <float> mix;
+    in property <length> screen-width;
+    in property <length> screen-height;
+    in property <length> at-x;
+    in property <length> at-y;
+    // Darker where there is much to read on it.
+    in property <color> shade: transparent;
+    property <float> zoom: 1.14;
+    property <length> image-x: -root.at-x - (root.zoom - 1) * (root.at-x + root.width / 2);
+    property <length> image-y: -root.at-y - (root.zoom - 1) * (root.at-y + root.height / 2);
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #00000070;
+    background: #1c1a24;
+
+    Rectangle {
+        border-radius: root.border-radius;
+        clip: true;
+
+        Image {
+            x: root.image-x;
+            y: root.image-y;
+            width: root.screen-width * root.zoom;
+            height: root.screen-height * root.zoom;
+            image-fit: cover;
+            source: root.a;
+        }
+        Image {
+            x: root.image-x;
+            y: root.image-y;
+            width: root.screen-width * root.zoom;
+            height: root.screen-height * root.zoom;
+            image-fit: cover;
+            source: root.b;
+            opacity: root.mix;
+        }
+        Rectangle { background: root.shade; }
+        Rectangle {
+            background: @linear-gradient(165deg, #ffffff2c 0%, #ffffff0c 40%, #ffffff05 70%, #ffffff18 100%);
+        }
+    }
+    Rim { border-radius: root.border-radius; }
+    @children
 }
 
 // A card's face, scaled and ringed when it has focus.
@@ -54,39 +121,18 @@ component Card inherits Rectangle {
             border-radius: parent.border-radius;
             clip: true;
 
-            if tile.kind == "game": Image {
+            Image {
                 width: parent.width;
                 height: parent.height;
                 source: root.tile.art;
                 image-fit: cover;
             }
-            if tile.kind != "game": Rectangle {
-                background: tile.kind == "account" ? @linear-gradient(160deg, #3d7be0, #23458f)
-                    : tile.kind == "settings" ? @linear-gradient(160deg, #737a8c, #3b404d)
-                    : tile.kind == "about" ? @linear-gradient(160deg, #2e9c8f, #16574f)
-                    : @linear-gradient(160deg, #a3495a, #5c2431);
 
-                Path {
-                    width: 46 * root.u;
-                    height: 46 * root.u;
-                    y: 17 * root.u;
-                    stroke: white;
-                    stroke-width: 3.5 * root.u;
-                    fill: transparent;
-                    viewbox-width: 48;
-                    viewbox-height: 48;
-                    commands: root.tile.kind == "account" ? "M 24 8 A 8 8 0 1 1 23.9 8 Z M 9 42 C 9 24 39 24 39 42"
-                        : root.tile.kind == "settings" ? "M 8 14 L 40 14 M 8 24 L 40 24 M 8 34 L 40 34 M 30 10 L 30 18 M 17 20 L 17 28 M 27 30 L 27 38"
-                        : root.tile.kind == "about" ? "M 24 6 A 18 18 0 1 1 23.9 6 Z M 24 22 L 24 34 M 24 14 L 24 15"
-                        : "M 16 12 A 17 17 0 1 0 32 12 M 24 6 L 24 24";
-                }
-            }
-
-            // The name, over a shade, on every card.
-            Rectangle {
+            // The name, over a shade.
+            if tile.label != "": Rectangle {
                 y: parent.height - self.height - (root.tile.busy ? 7 * root.u : 0px);
                 height: 38 * root.u;
-                background: tile.kind == "game" ? @linear-gradient(180deg, #00000000, #000000c0) : transparent;
+                background: @linear-gradient(180deg, #00000000, #000000c0);
 
                 Text {
                     text: root.tile.label;
@@ -123,11 +169,11 @@ component Card inherits Rectangle {
                 width: badge-text.preferred-width + 16 * root.u;
                 height: 22 * root.u;
                 border-radius: self.height / 2;
-                background: #ffd27a;
+                background: #f2b84b;
 
                 badge-text := Text {
                     text: root.tile.badge;
-                    color: #2a1a00;
+                    color: #17151f;
                     font-size: 12 * root.u;
                     font-weight: 700;
                 }
@@ -136,8 +182,13 @@ component Card inherits Rectangle {
 
         Rectangle {
             border-radius: parent.border-radius;
-            border-width: root.focused ? 3 * root.u : 1 * root.u;
-            border-color: root.focused ? #ffffff : #ffffff30;
+            background: @linear-gradient(160deg, #ffffff30 0%, #ffffff08 34%, #ffffff00 50%);
+        }
+        Rim { border-radius: parent.border-radius; }
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: root.focused ? 3 * root.u : 0px;
+            border-color: @linear-gradient(160deg, #ffffff 0%, #ffffffb0 50%, #ffffff 100%);
         }
     }
 
@@ -146,40 +197,44 @@ component Card inherits Rectangle {
     }
 }
 
-// The hero art behind a piece of glass, placed so it lines up with the screen.
-component Frost inherits Rectangle {
-    in property <image> a;
-    in property <image> b;
-    in property <float> mix;
-    in property <length> screen-width;
-    in property <length> screen-height;
-    in property <length> at-x;
-    in property <length> at-y;
-    clip: true;
-    background: #1a1c26;
+// A round button above the shelf, white when it has focus.
+component TopButton inherits Rectangle {
+    in property <bool> focused;
+    in property <length> u;
+    in property <string> icon;
+    callback tapped;
 
-    Image {
-        x: -root.at-x;
-        y: -root.at-y;
-        width: root.screen-width;
-        height: root.screen-height;
-        image-fit: cover;
-        source: root.a;
+    width: 40 * root.u;
+    height: 40 * root.u;
+    border-radius: self.width / 2;
+    background: root.focused ? @linear-gradient(180deg, #ffffff, #e6e3ee) : @linear-gradient(180deg, #ffffff1e, #ffffff0a);
+    drop-shadow-blur: root.focused ? 14 * root.u : 0px;
+    drop-shadow-color: #ffffff50;
+
+    Rim {
+        border-radius: parent.border-radius;
+        strength: root.focused ? 0 : 0.6;
     }
-    Image {
-        x: -root.at-x;
-        y: -root.at-y;
-        width: root.screen-width;
-        height: root.screen-height;
-        image-fit: cover;
-        source: root.b;
-        opacity: root.mix;
+    Path {
+        width: 22 * root.u;
+        height: 22 * root.u;
+        stroke: root.focused ? #11131a : white;
+        stroke-width: 2 * root.u;
+        stroke-line-cap: round;
+        fill: transparent;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+    }
+    TouchArea {
+        clicked => { root.tapped(); }
     }
 }
 
 export component AppWindow inherits Window {
-    title: "Faro";
-    background: #0b0c12;
+    title: "AFK";
+    icon: @image-url("../assets/afk-icon.png");
+    background: #17151f;
     default-font-size: 18 * root.u;
     default-font-weight: 400;
     preferred-width: 1280px;
@@ -220,9 +275,9 @@ export component AppWindow inherits Window {
     in property <[TileData]> tiles;
     in property <int> focus-row;
     in property <int> focus-column;
-    in property <bool> on-capsule;
-    // Cards in the widest row, and in each row the shelf is sized by it.
-    in property <int> columns: 6;
+    // -1 none, 0 AFK, 1 notices, 2 account.
+    in property <int> top-focus: -1;
+    in property <int> unread;
 
     in property <bool> panel-open;
     in property <string> panel-title;
@@ -231,13 +286,30 @@ export component AppWindow inherits Window {
     in property <[RowData]> panel-rows;
     in property <int> panel-focus;
     in property <bool> panel-about;
+    in property <bool> panel-side;
+    in property <[NoticeData]> notices;
 
     in property <[Hint]> hints;
+
+    // The splash, over everything else. It rests at its end, where it is gone.
+    in-out property <float> splash-at: SplashScript.end;
+    out property <bool> splash-playing: root.splash-at < SplashScript.exit;
+    property <duration> splash-run: 0ms;
+    animate splash-at { duration: root.splash-run; }
+    public function play-splash() {
+        root.splash-run = (SplashScript.end - root.splash-at) * 1ms;
+        root.splash-at = SplashScript.end;
+    }
+    // Skipping plays what is left three times as fast.
+    public function skip-splash() {
+        root.splash-run = (SplashScript.end - root.splash-at) * 1ms / 3;
+        root.splash-at = SplashScript.end;
+    }
 
     callback key(string);
     callback tile-tapped(int, int);
     callback row-tapped(int);
-    callback capsule-tapped;
+    callback top-tapped(int);
     callback hint-tapped(string);
 
     forward-focus: keys;
@@ -249,7 +321,8 @@ export component AppWindow inherits Window {
             if event.text == Key.RightArrow { root.key("right"); return accept; }
             if (event.text == Key.Return || event.text == " ") && !event.repeat { root.key("accept"); return accept; }
             if (event.text == Key.Escape || event.text == Key.Backspace) && !event.repeat { root.key("back"); return accept; }
-            if (event.text == Key.Tab || event.text == "m") && !event.repeat { root.key("menu"); return accept; }
+            if event.text == "m" && !event.repeat { root.key("menu"); return accept; }
+            if event.text == Key.Tab && !event.repeat { root.key("system"); return accept; }
             reject
         }
     }
@@ -308,7 +381,7 @@ export component AppWindow inherits Window {
                     width: 12 * root.u;
                     height: 12 * root.u;
                     border-radius: 6 * root.u;
-                    background: root.tone == "good" ? #6ee7a0 : root.tone == "warn" ? #ffd27a : root.tone == "bad" ? #ff8a80 : #c9d1e4;
+                    background: root.tone == "good" ? #6ee7a0 : root.tone == "warn" ? #f2b84b : root.tone == "bad" ? #ff8a80 : #c9d1e4;
                 }
             }
             Text {
@@ -350,88 +423,135 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Clock and account.
-    capsule := Rectangle {
+    // Clock, AFK's menu, notices and account.
+    Glass {
         height: 52 * root.u;
         width: capsule-row.preferred-width;
-        x: parent.width - self.width - 40 * root.u;
+        x: root.width - self.width - 40 * root.u;
         y: 36 * root.u;
         border-radius: self.height / 2;
-        background: root.on-capsule ? #ffffff : #10121a80;
-        border-width: 1 * root.u;
-        border-color: #ffffff38;
-        drop-shadow-blur: root.on-capsule ? 24 * root.u : 0px;
-        drop-shadow-color: #00000090;
-        drop-shadow-offset-y: root.on-capsule ? 8 * root.u : 0px;
+        a: root.frost-a;
+        b: root.frost-b;
+        mix: root.mix-now;
+        screen-width: root.width;
+        screen-height: root.height;
+        at-x: self.x;
+        at-y: self.y;
 
         capsule-row := HorizontalLayout {
             padding-left: 22 * root.u;
-            padding-right: 8 * root.u;
-            padding-top: 8 * root.u;
-            padding-bottom: 8 * root.u;
-            spacing: 14 * root.u;
+            padding-right: 6 * root.u;
+            padding-top: 6 * root.u;
+            padding-bottom: 6 * root.u;
+            spacing: 8 * root.u;
 
             if root.demo: Text {
                 text: "DEMO";
-                color: root.on-capsule ? #8a5a00 : #ffd27a;
+                color: #f2b84b;
                 font-size: 14 * root.u;
                 font-weight: 800;
                 vertical-alignment: center;
             }
             Text {
                 text: root.clock;
-                color: root.on-capsule ? #11131a : white;
+                color: white;
                 font-size: 20 * root.u;
                 font-weight: 600;
                 vertical-alignment: center;
             }
-            if root.account-name != "": Text {
-                text: root.account-name;
-                color: root.on-capsule ? #11131a : #ffffffd0;
-                font-size: 17 * root.u;
-                vertical-alignment: center;
+            TopButton {
+                u: root.u;
+                focused: root.top-focus == 0;
+                // The roof and door of AFK's mark.
+                icon: "M 3 20 L 12 4 L 21 20 L 15.5 20 A 3.5 3.5 0 0 0 8.5 20 Z M 0 0 M 24 24";
+                tapped => { root.top-tapped(0); }
+            }
+            TopButton {
+                u: root.u;
+                focused: root.top-focus == 1;
+                icon: "M 6 17 L 6 11 C 6 7 8.5 4.5 12 4.5 C 15.5 4.5 18 7 18 11 L 18 17 M 4 17 L 20 17 M 10 20.5 L 14 20.5 M 0 0 M 24 24";
+                tapped => { root.top-tapped(1); }
+
+                if root.unread > 0: Rectangle {
+                    x: parent.width - self.width;
+                    y: 1 * root.u;
+                    width: 17 * root.u;
+                    height: 17 * root.u;
+                    border-radius: self.width / 2;
+                    background: #f2b84b;
+
+                    Text {
+                        text: root.unread;
+                        color: #17151f;
+                        font-size: 11 * root.u;
+                        font-weight: 800;
+                    }
+                }
             }
             Rectangle {
-                width: 36 * root.u;
-                height: 36 * root.u;
-                border-radius: self.width / 2;
-                background: @linear-gradient(160deg, #6d8cff, #a45fd0);
+                height: 40 * root.u;
+                width: account-row.preferred-width;
+                border-radius: self.height / 2;
+                background: root.top-focus == 2 ? #ffffff : transparent;
 
-                Text {
-                    text: root.initial;
-                    color: white;
-                    font-size: 18 * root.u;
-                    font-weight: 700;
+                account-row := HorizontalLayout {
+                    padding-left: (root.account-name != "" ? 14 : 2) * root.u;
+                    padding-right: 2 * root.u;
+                    padding-top: 2 * root.u;
+                    padding-bottom: 2 * root.u;
+                    spacing: 10 * root.u;
+
+                    if root.account-name != "": Text {
+                        text: root.account-name;
+                        color: root.top-focus == 2 ? #11131a : #ffffffd0;
+                        font-size: 17 * root.u;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 36 * root.u;
+                        height: 36 * root.u;
+                        border-radius: self.width / 2;
+                        background: #f2b84b;
+
+                        Text {
+                            text: root.initial;
+                            color: #17151f;
+                            font-size: 18 * root.u;
+                            font-weight: 700;
+                        }
+                        if root.account-warning: Rectangle {
+                            x: parent.width - self.width + 2 * root.u;
+                            y: -2 * root.u;
+                            width: 13 * root.u;
+                            height: 13 * root.u;
+                            border-radius: self.width / 2;
+                            background: #ffb347;
+                            border-width: 2 * root.u;
+                            border-color: #10121a;
+                        }
+                    }
                 }
-                if root.account-warning: Rectangle {
-                    x: parent.width - self.width + 2 * root.u;
-                    y: -2 * root.u;
-                    width: 13 * root.u;
-                    height: 13 * root.u;
-                    border-radius: self.width / 2;
-                    background: #ffb347;
-                    border-width: 2 * root.u;
-                    border-color: #10121a;
+                TouchArea {
+                    clicked => { root.top-tapped(2); }
                 }
             }
-        }
-        TouchArea {
-            clicked => { root.capsule-tapped(); }
         }
     }
 
-    // The shelf.
-    property <length> gap: 22 * root.u;
-    property <length> pad: 22 * root.u;
-    property <length> shelf-limit: min(root.width - 80 * root.u, 1200 * root.u);
-    property <length> card-width: (root.shelf-limit - 2 * root.pad - 5 * root.gap) / 6;
-    property <length> card-height: root.card-width * 0.6;
+    // The shelf: one row of covers that slides to keep the focused one in view.
+    property <length> gap: 18 * root.u;
+    property <length> pad: 18 * root.u;
+    property <length> card-width: 150 * root.u;
+    property <length> card-height: 200 * root.u;
     property <length> row-height: root.card-height + 2 * root.pad;
-    property <length> shelf-width: root.columns * root.card-width + (root.columns - 1) * root.gap + 2 * root.pad;
+    property <length> content-width: root.tiles.length * (root.card-width + root.gap) - root.gap + 2 * root.pad;
+    property <length> shelf-width: min(root.content-width, root.width - 80 * root.u);
     property <length> shelf-x: (root.width - root.shelf-width) / 2;
-    property <length> shelf-y: root.height - 232 * root.u;
-    // Rows below the first slide up into its place.
-    property <length> scroll: root.focus-row * (root.row-height + 14 * root.u);
+    property <length> shelf-y: root.height - 300 * root.u;
+    // The focused card stays in the middle until the row runs out.
+    property <length> scroll: max(0px, min(
+        root.content-width - root.shelf-width,
+        root.pad + root.focus-column * (root.card-width + root.gap) - (root.shelf-width - root.card-width) / 2));
     animate scroll { duration: root.motion; easing: ease-out; }
 
     Path {
@@ -448,9 +568,10 @@ export component AppWindow inherits Window {
         commands: "M 2 10 L 17 2 L 32 10";
     }
 
-    Frost {
+    Glass {
+        visible: root.tiles.length > 0;
         x: root.shelf-x;
-        y: root.shelf-y - min(root.scroll, 0px);
+        y: root.shelf-y;
         width: root.shelf-width;
         height: root.row-height;
         border-radius: 34 * root.u;
@@ -461,83 +582,117 @@ export component AppWindow inherits Window {
         screen-height: root.height;
         at-x: self.x;
         at-y: self.y;
-
-        Rectangle {
-            background: #ffffff1c;
-            border-radius: parent.border-radius;
-            border-width: 1 * root.u;
-            border-color: #ffffff40;
-        }
     }
 
-    for tile in root.tiles: Card {
-        u: root.u;
-        motion: root.motion;
-        tile: tile;
-        focused: !root.on-capsule && tile.row == root.focus-row && tile.column == root.focus-column;
-        width: root.card-width;
-        height: root.card-height;
-        x: root.shelf-x + root.pad + tile.column * (root.card-width + root.gap);
-        y: root.shelf-y + root.pad + tile.row * (root.row-height + 14 * root.u) - root.scroll;
-        // Rows already passed fade away instead of covering the title.
-        visible: tile.row >= root.focus-row;
-        z: self.focused ? 2 : 1;
-        tapped => { root.tile-tapped(tile.row, tile.column); }
+    Rectangle {
+        x: root.shelf-x;
+        y: root.shelf-y;
+        width: root.shelf-width;
+        height: root.row-height;
+        border-radius: 34 * root.u;
+        clip: true;
+
+        for tile in root.tiles: Card {
+            u: root.u;
+            motion: root.motion;
+            tile: tile;
+            focused: root.top-focus < 0 && tile.column == root.focus-column;
+            width: root.card-width;
+            height: root.card-height;
+            x: root.pad + tile.column * (root.card-width + root.gap) - root.scroll;
+            y: root.pad;
+            z: self.focused ? 2 : 1;
+            tapped => { root.tile-tapped(tile.row, tile.column); }
+        }
     }
 
     // A panel over a frosted, dimmed screen.
     if root.panel-open: Rectangle {
         z: 10;
 
-        Frost {
-            x: 0;
-            y: 0;
+        // Lighter beside a sheet, to keep the background in sight.
+        Rectangle { background: root.panel-side ? #05060c40 : #05060c78; }
+        TouchArea {
+            clicked => { root.hint-tapped("back"); }
+        }
+
+        Glass {
+            width: (root.panel-side ? 440 : 660) * root.u;
+            height: root.panel-side ? root.height - 28 * root.u : sheet.preferred-height;
+            x: root.panel-side ? root.width - self.width - 14 * root.u : (root.width - self.width) / 2;
+            y: root.panel-side ? 14 * root.u : (root.height - self.height) / 2 - 14 * root.u;
+            border-radius: 40 * root.u;
             a: root.frost-a;
             b: root.frost-b;
             mix: root.mix-now;
             screen-width: root.width;
             screen-height: root.height;
-            at-x: 0;
-            at-y: 0;
-        }
-        Rectangle { background: #05060cb0; }
-        TouchArea {
-            clicked => { root.hint-tapped("back"); }
-        }
-
-        Rectangle {
-            width: 660 * root.u;
-            height: sheet.preferred-height;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2 - 14 * root.u;
-            border-radius: 34 * root.u;
-            background: #262936e8;
-            border-width: 1 * root.u;
-            border-color: #ffffff30;
-            drop-shadow-blur: 40 * root.u;
-            drop-shadow-color: #000000a0;
-            drop-shadow-offset-y: 16 * root.u;
+            at-x: self.x;
+            at-y: self.y;
+            shade: #15131c80;
 
             // Touches on the panel do not reach the dimmed screen.
             TouchArea { }
 
             sheet := VerticalLayout {
-                padding: 36 * root.u;
-                spacing: 12 * root.u;
+                padding: (root.panel-side ? 28 : 36) * root.u;
+                spacing: (root.panel-side ? 10 : 12) * root.u;
+                alignment: start;
 
                 Text {
                     text: root.panel-title;
                     color: white;
                     font-size: 34 * root.u;
                     font-weight: 700;
-                    horizontal-alignment: center;
+                    horizontal-alignment: root.panel-side ? left : center;
                     wrap: word-wrap;
+                }
+                for notice in root.notices: Rectangle {
+                    border-radius: 24 * root.u;
+                    background: @linear-gradient(180deg, #ffffff1a, #ffffff0a);
+
+                    Rim {
+                        border-radius: parent.border-radius;
+                        strength: 0.6;
+                    }
+
+                    HorizontalLayout {
+                        padding: 14 * root.u;
+                        spacing: 12 * root.u;
+
+                        Rectangle {
+                            width: 8 * root.u;
+
+                            Rectangle {
+                                y: 6 * root.u;
+                                height: 8 * root.u;
+                                border-radius: 4 * root.u;
+                                background: notice.bad ? #ff8a80 : #f2b84b;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 3 * root.u;
+
+                            Text {
+                                text: notice.title;
+                                color: white;
+                                font-size: 17 * root.u;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: notice.text;
+                                color: #ffffffa8;
+                                font-size: 15 * root.u;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
                 }
                 if root.panel-body != "": Text {
                     text: root.panel-body;
                     color: #ffffffc8;
                     font-size: 19 * root.u;
-                    horizontal-alignment: center;
+                    horizontal-alignment: root.panel-side ? left : center;
                     wrap: word-wrap;
                 }
                 if root.panel-about: HorizontalLayout {
@@ -577,10 +732,19 @@ export component AppWindow inherits Window {
                 for item[index] in root.panel-rows: Rectangle {
                     property <bool> focused: index == root.panel-focus;
                     property <color> ink: self.focused ? #11131a : item.danger ? #ffab9f : white;
-                    height: 60 * root.u;
-                    border-radius: 18 * root.u;
-                    background: self.focused ? #ffffff : item.primary ? #ffffff30 : #ffffff14;
+                    height: (root.panel-side ? 52 : 60) * root.u;
+                    border-radius: self.height / 2;
+                    background: self.focused ? @linear-gradient(180deg, #ffffff, #e6e3ee)
+                        : item.primary ? @linear-gradient(180deg, #ffffff40, #ffffff24)
+                        : @linear-gradient(180deg, #ffffff1c, #ffffff0c);
+                    drop-shadow-blur: self.focused ? 18 * root.u : 0px;
+                    drop-shadow-color: #ffffff38;
                     opacity: item.enabled ? 1.0 : 0.38;
+
+                    Rim {
+                        border-radius: parent.border-radius;
+                        strength: focused ? 0 : 0.6;
+                    }
 
                     HorizontalLayout {
                         padding-left: 24 * root.u;
@@ -593,7 +757,7 @@ export component AppWindow inherits Window {
                             font-size: 21 * root.u;
                             font-weight: 600;
                             vertical-alignment: center;
-                            horizontal-alignment: item.choice ? left : center;
+                            horizontal-alignment: item.choice || root.panel-side ? left : center;
                             horizontal-stretch: 1;
                         }
                         if item.choice: Text {
@@ -613,14 +777,20 @@ export component AppWindow inherits Window {
     }
 
     // Which button does what.
-    Rectangle {
+    Glass {
         z: 20;
         height: 40 * root.u;
         width: hint-row.preferred-width;
-        x: parent.width - self.width - 24 * root.u;
-        y: parent.height - self.height - 14 * root.u;
+        x: root.width - self.width - (root.panel-open && root.panel-side ? 34 : 24) * root.u;
+        y: root.height - self.height - (root.panel-open && root.panel-side ? 30 : 14) * root.u;
         border-radius: self.height / 2;
-        background: #0c0d14c0;
+        a: root.frost-a;
+        b: root.frost-b;
+        mix: root.mix-now;
+        screen-width: root.width;
+        screen-height: root.height;
+        at-x: self.x;
+        at-y: self.y;
 
         hint-row := HorizontalLayout {
             padding-left: 8 * root.u;
@@ -641,11 +811,21 @@ export component AppWindow inherits Window {
                         border-radius: 13 * root.u;
                         background: #ffffffe0;
 
-                        if hint.key != "menu": Text {
+                        if hint.key == "accept" || hint.key == "back": Text {
                             text: hint.key == "accept" ? "A" : "B";
                             color: #11131a;
                             font-size: 15 * root.u;
                             font-weight: 800;
+                        }
+                        // The controller's "two windows" button.
+                        for i in (hint.key == "system" ? 2 : 0): Rectangle {
+                            x: (6 + i * 5) * root.u;
+                            y: (7 + i * 5) * root.u;
+                            width: 9 * root.u;
+                            height: 7 * root.u;
+                            border-width: 1.5 * root.u;
+                            border-color: #11131a;
+                            background: i == 1 ? #ffffffe0 : transparent;
                         }
                         // The controller's "three lines" button.
                         for i in (hint.key == "menu" ? 3 : 0): Rectangle {
@@ -668,5 +848,14 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.splash-at < SplashScript.end: Splash {
+        z: 30;
+        width: root.width;
+        height: root.height;
+        at: root.splash-at;
+        u: root.u;
+        skip => { root.skip-splash(); }
     }
 }

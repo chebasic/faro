@@ -1,0 +1,222 @@
+// AFK's splash: a light goes on inside a tent at night, and we walk in through
+// its door. The script is in brand/04-splash/guion.md.
+
+export global SplashScript {
+    // Milliseconds. From `exit` on, the interface shows and takes input.
+    out property <float> exit: 1900;
+    out property <float> end: 2600;
+}
+
+export component Splash inherits Rectangle {
+    // The moment being shown, in milliseconds. Everything else follows from it.
+    in property <float> at;
+    in property <length> u;
+    callback skip;
+
+    property <color> night: #17151f;
+    property <color> amber: #f2b84b;
+    property <color> cream: #f4efe4;
+
+    pure function ramp(from: float, to: float) -> float {
+        return clamp((root.at - from) / (to - from), 0, 1);
+    }
+    pure function ease-out(p: float) -> float {
+        return 1 - (1 - p) * (1 - p) * (1 - p);
+    }
+    pure function ease-in-out(p: float) -> float {
+        return p * p * (3 - 2 * p);
+    }
+
+    property <float> rise: ease-out(ramp(150, 650));
+    property <float> spread: ease-in-out(ramp(550, 1050));
+    property <float> settle: ease-in-out(ramp(950, 1400));
+    property <float> name: ease-out(ramp(1000, 1400));
+    property <float> motto: ease-out(ramp(1150, 1500));
+    property <float> text-out: ramp(1900, 2080);
+    property <float> door-open: ease-in-out(ramp(1920, 2250));
+    property <float> enter: pow(ramp(1900, 2600), 1.4);
+
+    // The camera. Lengths below are in the units of the two brand drawings: `k`
+    // for the 280×350 stacked logo and `i` for the 140×140 icon inside it. The
+    // camera moves towards a point inside the door, a little above its floor;
+    // at the end the door is larger than the screen, up to 21:9.
+    property <length> k: 1.15 * root.u * pow(52, root.enter);
+    property <length> i: 1.25714286 * root.k;
+    property <length> eye-x: root.width / 2;
+    property <length> eye-y: root.height / 2
+        + (130.74 - 88 - 87 * root.settle) * 1.15 * root.u * (1 - root.enter);
+    property <length> icon-x: root.eye-x - 70 * root.i;
+    property <length> icon-y: root.eye-y - 104 * root.i;
+    property <length> logo-x: root.eye-x - 140 * root.k;
+    property <length> logo-y: root.eye-y - 130.74 * root.k;
+
+    clip: true;
+
+    // The night, with a hole where the door is. The four sides overlap the
+    // piece around the door, so that no seam shows.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: max(0px, root.icon-y + 80 * root.i);
+        background: root.night;
+    }
+    Rectangle {
+        x: 0;
+        y: root.icon-y + 120 * root.i;
+        width: root.width;
+        height: max(0px, root.height - self.y);
+        background: root.night;
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: max(0px, root.icon-x + 40 * root.i);
+        height: root.height;
+        background: root.night;
+    }
+    Rectangle {
+        x: root.icon-x + 100 * root.i;
+        y: 0;
+        width: max(0px, root.width - self.x);
+        height: root.height;
+        background: root.night;
+    }
+    Path {
+        x: root.icon-x;
+        y: root.icon-y;
+        width: 140 * root.i;
+        height: 140 * root.i;
+        viewbox-width: 140;
+        viewbox-height: 140;
+        fill: root.night;
+        fill-rule: evenodd;
+        commands: "M30 70 H110 V130 H30 Z M48 113 A22 22 0 0 1 92 113 Z";
+    }
+    // The door is shut until we walk in.
+    Rectangle {
+        x: root.icon-x + 46 * root.i;
+        y: root.icon-y + 89 * root.i;
+        width: 48 * root.i;
+        height: 26 * root.i;
+        background: root.night;
+        visible: root.door-open == 0;
+    }
+
+    // The glow around the door.
+    Rectangle {
+        width: 300 * root.i;
+        height: self.width;
+        x: root.eye-x - self.width / 2;
+        y: root.icon-y + 100 * root.i - self.height / 2;
+        background: @radial-gradient(circle, #f2b84b38 0%, #f2b84b14 35%, #f2b84b00 70%);
+        opacity: root.rise * (1 - root.text-out);
+        visible: self.opacity > 0;
+    }
+
+    // The tent, the colour of the night: it only keeps the glow off.
+    Path {
+        x: root.icon-x;
+        y: root.icon-y;
+        width: 140 * root.i;
+        height: 140 * root.i;
+        viewbox-width: 140;
+        viewbox-height: 140;
+        fill: root.night;
+        fill-rule: evenodd;
+        opacity: root.spread;
+        visible: root.spread > 0;
+        commands: "M22 106 L65 30 Q70 21 75 30 L118 106 Q122 113 114 113 H26 Q18 113 22 106 Z M48 113 A22 22 0 0 1 92 113 Z";
+    }
+
+    // The icon's amber, uncovered in a circle from the door. Once whole there
+    // is no clip, which would need a texture as large as the zoomed icon.
+    if root.spread > 0 && root.spread < 1: Rectangle {
+        property <length> radius: (22 + 114 * root.spread) * root.i;
+        x: root.eye-x - self.radius;
+        y: root.icon-y + 113 * root.i - self.radius;
+        width: 2 * self.radius;
+        height: 2 * self.radius;
+        border-radius: self.radius;
+        clip: true;
+
+        Path {
+            x: root.icon-x - parent.x;
+            y: root.icon-y - parent.y;
+            width: 140 * root.i;
+            height: 140 * root.i;
+            viewbox-width: 140;
+            viewbox-height: 140;
+            fill: root.amber;
+            fill-rule: evenodd;
+            commands: "M28 0 H112 A28 28 0 0 1 140 28 V112 A28 28 0 0 1 112 140 H28 A28 28 0 0 1 0 112 V28 A28 28 0 0 1 28 0 Z M22 106 L65 30 Q70 21 75 30 L118 106 Q122 113 114 113 H26 Q18 113 22 106 Z";
+        }
+    }
+    if root.spread >= 1: Path {
+        x: root.icon-x;
+        y: root.icon-y;
+        width: 140 * root.i;
+        height: 140 * root.i;
+        viewbox-width: 140;
+        viewbox-height: 140;
+        fill: root.amber;
+        fill-rule: evenodd;
+        commands: "M28 0 H112 A28 28 0 0 1 140 28 V112 A28 28 0 0 1 112 140 H28 A28 28 0 0 1 0 112 V28 A28 28 0 0 1 28 0 Z M22 106 L65 30 Q70 21 75 30 L118 106 Q122 113 114 113 H26 Q18 113 22 106 Z";
+    }
+
+    // The light in the door, growing from the floor.
+    Path {
+        width: 44 * root.i * root.rise;
+        height: 22 * root.i * root.rise;
+        x: root.eye-x - self.width / 2;
+        y: root.icon-y + 113 * root.i - self.height;
+        viewbox-width: 44;
+        viewbox-height: 22;
+        fill: root.amber;
+        commands: "M0 22 A22 22 0 0 1 44 22 Z";
+        opacity: 1 - root.door-open;
+        visible: root.rise > 0 && root.door-open < 1;
+    }
+    // Hides the seam between that light and the amber under it.
+    Rectangle {
+        x: root.icon-x + 49 * root.i;
+        y: root.icon-y + 112 * root.i;
+        width: 42 * root.i;
+        height: 2 * root.i;
+        background: root.amber;
+        visible: root.spread > 0.1 && root.door-open == 0;
+    }
+
+    // The name and the motto, as drawn in the stacked logo.
+    Path {
+        x: root.logo-x + 6.1385 * root.k;
+        y: root.logo-y + (199 + 14 * (1 - root.name)) * root.k;
+        width: 267.861 * root.k;
+        height: 103.045 * root.k;
+        viewbox-y: -744;
+        viewbox-width: 1934;
+        viewbox-height: 744;
+        fill: root.cream;
+        opacity: root.name * (1 - root.text-out);
+        visible: self.opacity > 0;
+        commands: "M184 -135H554L543 -264H196ZM367 -443 466 -216 460 -173 544 0H736L367 -744L-1 0H190L277 -180L269 -217Z M894 -555H1207V-700H894ZM894 -281H1197V-417H894ZM782 -700V0H944V-700Z M1308 -700V0H1483V-700ZM1721 -700 1434 -367 1729 0H1934L1635 -372L1919 -700Z";
+    }
+    Path {
+        x: root.logo-x + 8.0694 * root.k;
+        y: root.logo-y + 319 * root.k;
+        width: 262.934 * root.k;
+        height: 31.3312 * root.k;
+        viewbox-y: -790;
+        viewbox-width: 8476;
+        viewbox-height: 1010;
+        fill: root.cream;
+        opacity: root.motto * (1 - root.text-out);
+        visible: self.opacity > 0;
+        commands: "M111 -142Q111 -167 123.0 -185.0Q135 -203 159.5 -213.0Q184 -223 223 -223Q265 -223 302.0 -212.5Q339 -202 374 -178V-225Q367 -234 347.0 -248.5Q327 -263 293.5 -274.5Q260 -286 210 -286Q125 -286 77.5 -245.5Q30 -205 30 -138Q30 -91 52.0 -58.0Q74 -25 110.5 -7.5Q147 10 189 10Q227 10 265.5 -4.0Q304 -18 330.5 -47.0Q357 -76 357 -120L341 -180Q341 -144 323.5 -116.5Q306 -89 276.5 -74.0Q247 -59 210 -59Q181 -59 158.5 -68.5Q136 -78 123.5 -97.0Q111 -116 111 -142ZM99 -354Q110 -362 129.0 -373.0Q148 -384 175.5 -392.0Q203 -400 237 -400Q258 -400 277.0 -396.0Q296 -392 310.5 -383.0Q325 -374 333.0 -358.5Q341 -343 341 -319V0H421V-330Q421 -375 398.5 -406.0Q376 -437 335.5 -453.5Q295 -470 241 -470Q177 -470 131.5 -451.0Q86 -432 60 -413Z M486 -460 686 35 817 -300 956 35 1156 -460H1066L950 -159L816 -495L691 -161L576 -460Z M1272 -142Q1272 -167 1284.0 -185.0Q1296 -203 1320.5 -213.0Q1345 -223 1384 -223Q1426 -223 1463.0 -212.5Q1500 -202 1535 -178V-225Q1528 -234 1508.0 -248.5Q1488 -263 1454.5 -274.5Q1421 -286 1371 -286Q1286 -286 1238.5 -245.5Q1191 -205 1191 -138Q1191 -91 1213.0 -58.0Q1235 -25 1271.5 -7.5Q1308 10 1350 10Q1388 10 1426.5 -4.0Q1465 -18 1491.5 -47.0Q1518 -76 1518 -120L1502 -180Q1502 -144 1484.5 -116.5Q1467 -89 1437.5 -74.0Q1408 -59 1371 -59Q1342 -59 1319.5 -68.5Q1297 -78 1284.5 -97.0Q1272 -116 1272 -142ZM1260 -354Q1271 -362 1290.0 -373.0Q1309 -384 1336.5 -392.0Q1364 -400 1398 -400Q1419 -400 1438.0 -396.0Q1457 -392 1471.5 -383.0Q1486 -374 1494.0 -358.5Q1502 -343 1502 -319V0H1582V-330Q1582 -375 1559.5 -406.0Q1537 -437 1496.5 -453.5Q1456 -470 1402 -470Q1338 -470 1292.5 -451.0Q1247 -432 1221 -413Z M2082 -460H1992L1850 -104L1883 -100L1737 -460H1642L1818 -65L1692 220H1782Z M2422 -460V-385H2652V-460ZM2644 -684 2688 -750Q2681 -760 2668.5 -769.0Q2656 -778 2639.0 -784.0Q2622 -790 2600 -790Q2558 -790 2528.5 -772.5Q2499 -755 2483.0 -720.0Q2467 -685 2467 -630V0H2547V-620Q2547 -653 2553.0 -673.0Q2559 -693 2569.5 -701.5Q2580 -710 2595 -710Q2607 -710 2620.5 -705.5Q2634 -701 2644 -684Z M2823 -460H2743V0H2823ZM2962 -372 3006 -438Q2988 -457 2966.5 -463.5Q2945 -470 2920 -470Q2888 -470 2857.0 -445.0Q2826 -420 2806.5 -377.5Q2787 -335 2787 -280H2823Q2823 -313 2829.5 -339.0Q2836 -365 2853.0 -380.0Q2870 -395 2900 -395Q2920 -395 2933.0 -389.5Q2946 -384 2962 -372Z M3046 -230Q3046 -161 3077.5 -106.5Q3109 -52 3163.0 -21.0Q3217 10 3284 10Q3352 10 3405.5 -21.0Q3459 -52 3490.5 -106.5Q3522 -161 3522 -230Q3522 -300 3490.5 -354.0Q3459 -408 3405.5 -439.0Q3352 -470 3284 -470Q3217 -470 3163.0 -439.0Q3109 -408 3077.5 -354.0Q3046 -300 3046 -230ZM3127 -230Q3127 -278 3147.5 -315.5Q3168 -353 3203.5 -374.0Q3239 -395 3284 -395Q3329 -395 3364.5 -374.0Q3400 -353 3420.5 -315.5Q3441 -278 3441 -230Q3441 -182 3420.5 -145.0Q3400 -108 3364.5 -86.5Q3329 -65 3284 -65Q3239 -65 3203.5 -86.5Q3168 -108 3147.5 -145.0Q3127 -182 3127 -230Z M4262 -290Q4262 -347 4244.5 -387.5Q4227 -428 4194.0 -449.0Q4161 -470 4114 -470Q4068 -470 4032.0 -448.5Q3996 -427 3972 -384Q3956 -425 3921.5 -447.5Q3887 -470 3839 -470Q3796 -470 3764.5 -451.0Q3733 -432 3712 -393V-460H3632V0H3712V-280Q3712 -316 3725.0 -342.0Q3738 -368 3762.0 -381.5Q3786 -395 3819 -395Q3864 -395 3885.5 -367.0Q3907 -339 3907 -280V0H3987V-280Q3987 -316 4000.0 -342.0Q4013 -368 4037.0 -381.5Q4061 -395 4094 -395Q4139 -395 4160.5 -367.0Q4182 -339 4182 -280V0H4262Z M4784 -370H4897Q4960 -370 5006.5 -388.0Q5053 -406 5079.0 -441.0Q5105 -476 5105 -525Q5105 -585 5079.0 -623.5Q5053 -662 5006.5 -681.0Q4960 -700 4897 -700H4717V0H4907Q4975 0 5028.5 -22.5Q5082 -45 5113.5 -90.5Q5145 -136 5145 -205Q5145 -253 5127.0 -288.0Q5109 -323 5076.5 -345.5Q5044 -368 5001.0 -379.0Q4958 -390 4907 -390H4784V-343H4907Q4941 -343 4969.0 -334.5Q4997 -326 5017.5 -309.0Q5038 -292 5049.0 -267.0Q5060 -242 5060 -210Q5060 -167 5040.5 -137.0Q5021 -107 4986.5 -91.0Q4952 -75 4907 -75H4802V-625H4897Q4950 -625 4985.0 -597.5Q5020 -570 5020 -520Q5020 -487 5004.0 -464.0Q4988 -441 4960.0 -429.0Q4932 -417 4897 -417H4784Z M5306 -142Q5306 -167 5318.0 -185.0Q5330 -203 5354.5 -213.0Q5379 -223 5418 -223Q5460 -223 5497.0 -212.5Q5534 -202 5569 -178V-225Q5562 -234 5542.0 -248.5Q5522 -263 5488.5 -274.5Q5455 -286 5405 -286Q5320 -286 5272.5 -245.5Q5225 -205 5225 -138Q5225 -91 5247.0 -58.0Q5269 -25 5305.5 -7.5Q5342 10 5384 10Q5422 10 5460.5 -4.0Q5499 -18 5525.5 -47.0Q5552 -76 5552 -120L5536 -180Q5536 -144 5518.5 -116.5Q5501 -89 5471.5 -74.0Q5442 -59 5405 -59Q5376 -59 5353.5 -68.5Q5331 -78 5318.5 -97.0Q5306 -116 5306 -142ZM5294 -354Q5305 -362 5324.0 -373.0Q5343 -384 5370.5 -392.0Q5398 -400 5432 -400Q5453 -400 5472.0 -396.0Q5491 -392 5505.5 -383.0Q5520 -374 5528.0 -358.5Q5536 -343 5536 -319V0H5616V-330Q5616 -375 5593.5 -406.0Q5571 -437 5530.5 -453.5Q5490 -470 5436 -470Q5372 -470 5326.5 -451.0Q5281 -432 5255 -413Z M5681 -460V-385H5911V-460ZM5756 -620V0H5836V-620Z M5921 -460V-385H6151V-460ZM5996 -620V0H6076V-620Z M6231 -780V0H6311V-780Z M6639 10Q6713 10 6767.5 -19.5Q6822 -49 6858 -107L6793 -148Q6768 -106 6732.0 -85.5Q6696 -65 6649 -65Q6602 -65 6569.0 -85.0Q6536 -105 6519.0 -143.0Q6502 -181 6502 -235Q6503 -288 6520.5 -324.5Q6538 -361 6570.5 -380.5Q6603 -400 6649 -400Q6688 -400 6717.0 -383.0Q6746 -366 6762.5 -336.0Q6779 -306 6779 -265Q6779 -258 6776.0 -247.5Q6773 -237 6770 -232L6802 -278H6472V-210H6865Q6865 -212 6865.5 -219.5Q6866 -227 6866 -234Q6866 -307 6840.0 -360.0Q6814 -413 6765.5 -441.5Q6717 -470 6649 -470Q6581 -470 6529.5 -440.0Q6478 -410 6449.5 -356.0Q6421 -302 6421 -230Q6421 -159 6448.5 -105.0Q6476 -51 6525.5 -20.5Q6575 10 6639 10Z M6996 -40Q6996 -18 7012.5 -1.5Q7029 15 7051 15Q7074 15 7090.0 -1.5Q7106 -18 7106 -40Q7106 -63 7090.0 -79.0Q7074 -95 7051 -95Q7029 -95 7012.5 -79.0Q6996 -63 6996 -40Z M7571 -280V0H7651V-290Q7651 -373 7608.5 -421.5Q7566 -470 7493 -470Q7448 -470 7413.5 -450.0Q7379 -430 7356 -388V-460H7276V0H7356V-280Q7356 -314 7370.5 -340.0Q7385 -366 7411.5 -380.5Q7438 -395 7473 -395Q7521 -395 7546.0 -366.0Q7571 -337 7571 -280Z M7979 10Q8053 10 8107.5 -19.5Q8162 -49 8198 -107L8133 -148Q8108 -106 8072.0 -85.5Q8036 -65 7989 -65Q7942 -65 7909.0 -85.0Q7876 -105 7859.0 -143.0Q7842 -181 7842 -235Q7843 -288 7860.5 -324.5Q7878 -361 7910.5 -380.5Q7943 -400 7989 -400Q8028 -400 8057.0 -383.0Q8086 -366 8102.5 -336.0Q8119 -306 8119 -265Q8119 -258 8116.0 -247.5Q8113 -237 8110 -232L8142 -278H7812V-210H8205Q8205 -212 8205.5 -219.5Q8206 -227 8206 -234Q8206 -307 8180.0 -360.0Q8154 -413 8105.5 -441.5Q8057 -470 7989 -470Q7921 -470 7869.5 -440.0Q7818 -410 7789.5 -356.0Q7761 -302 7761 -230Q7761 -159 7788.5 -105.0Q7816 -51 7865.5 -20.5Q7915 10 7979 10Z M8246 -460V-385H8476V-460ZM8321 -620V0H8401V-620Z";
+    }
+
+    TouchArea {
+        enabled: root.at < SplashScript.exit;
+        clicked => { root.skip(); }
+    }
+}

@@ -1,30 +1,30 @@
-//! Faro from a terminal: installs WoW: Forever, signs in on Battle.net's page,
+//! AFK from a terminal: installs WoW: Forever, signs in on Battle.net's page,
 //! hands the ticket to the game and measures how long a sign-in lasts.
 
-use faro_api::{Phase, Progress};
-use faro_engine::{Choice, Installation, Pause, Server, Status, Work};
-use faro_launcher::place::{game_with, message, Place};
-use faro_launcher::play::{self, Step};
-use faro_launcher::session::{self, now};
-use faro_launcher::steam::{Proton, Runtime, Steam};
-use faro_ticket::{wipe, Region, Ticket};
+use afk_api::{Phase, Progress};
+use afk_engine::{Choice, Installation, Pause, Server, Status, Work};
+use afk_launcher::place::{game_with, message, Place};
+use afk_launcher::play::{self, Step};
+use afk_launcher::session::{self, now};
+use afk_launcher::steam::{Proton, Runtime, Steam};
+use afk_ticket::{wipe, Region, Ticket};
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
 const HELP: &str = "\
-Faro, prueba técnica
+AFK, prueba técnica
 
-  faro doctor  [--game CARPETA]                    comprueba la consola, sin cambiar nada
-  faro install [--game CARPETA] [--language esES] [--region eu|us|kr] [--high-res si]
+  afk doctor  [--game CARPETA]                    comprueba la consola, sin cambiar nada
+  afk install [--game CARPETA] [--language esES] [--region eu|us|kr] [--high-res si]
                                                    instala WoW: Forever, o sigue si se cortó
-  faro update  [--game CARPETA]                    actualiza el juego
-  faro verify  [--game CARPETA]                    revisa y repara el juego
-  faro login  [--region eu|us|kr]                  inicia sesión en la página de Battle.net
-  faro play   [--game CARPETA] [--proton NOMBRE]   abre WoW: Forever
-  faro status                                      muestra la sesión y los arranques
-  faro logout                                      borra la sesión guardada";
+  afk update  [--game CARPETA]                    actualiza el juego
+  afk verify  [--game CARPETA]                    revisa y repara el juego
+  afk login  [--region eu|us|kr]                  inicia sesión en la página de Battle.net
+  afk play   [--game CARPETA] [--proton NOMBRE]   abre WoW: Forever
+  afk status                                      muestra la sesión y los arranques
+  afk logout                                      borra la sesión guardada";
 
 type Outcome<T = ()> = Result<T, String>;
 
@@ -188,7 +188,7 @@ fn login(place: &Place, options: &Options) -> Outcome {
     let url = region.login_url();
     println!(
         "Se abre la página oficial de Battle.net en tu navegador:\n  {url}\n\n\
-         1. Inicia sesión como siempre. Faro no ve tu contraseña.\n\
+         1. Inicia sesión como siempre. AFK no ve tu contraseña.\n\
          2. Al terminar, el navegador dirá que no puede abrir localhost. Es normal.\n\
          3. Copia la dirección completa de esa página y pégala aquí.\n\n\
          Esa dirección da acceso a tu cuenta: no la compartas con nadie.\n"
@@ -278,7 +278,7 @@ fn status(place: &Place) -> Outcome {
 
 fn logout(place: &Place) -> Outcome {
     place.sessions().forget()?;
-    println!("Sesión borrada de Faro. Para cerrarla también en Battle.net, usa la página de tu cuenta.");
+    println!("Sesión borrada de AFK. Para cerrarla también en Battle.net, usa la página de tu cuenta.");
     Ok(())
 }
 

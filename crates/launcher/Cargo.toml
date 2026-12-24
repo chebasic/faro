@@ -1,19 +1,19 @@
 [package]
-name = "faro"
+name = "afk"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "faro_launcher"
+name = "afk_launcher"
 
 [dependencies]
-faro-api = { path = "../api" }
-faro-engine = { path = "../engine" }
-faro-ticket = { path = "../ticket" }
+afk-api = { path = "../api" }
+afk-engine = { path = "../engine" }
+afk-ticket = { path = "../ticket" }
 # Only to ask the sign-in browser, on this machine, where it is.
 ureq = { version = "3", default-features = false }
 
 [dev-dependencies]
-faro-engine = { path = "../engine", features = ["testing"] }
+afk-engine = { path = "../engine", features = ["testing"] }

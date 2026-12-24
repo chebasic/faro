@@ -1,0 +1,15 @@
+AFK — away from Battle.net
+Identidad visual / dirección B (Suave)
+
+Colores: noche #17151F · ámbar #F2B84B · crema #F4EFE4.
+Tipografía: Jost Bold 700 / Jost Regular 400. SIL Open Font License 1.1.
+Todos los SVG usan trazados para el texto visible y no dependen de fuentes instaladas.
+El icono reproduce la geometría elegida, con radios de esquina de 28 y espacio negativo.
+Las variantes de una tinta usan transparencia real. Dark = tinta noche (sobre fondos claros).
+Light = tinta crema (sobre fondos oscuros). Los PNG del icono tienen esquinas transparentes.
+Las composiciones de logo incluyen el lema exacto, sin otras marcas.
+Steam: vertical 600×900; horizontal 920×430; hero 1920×620 sin texto;
+logo transparente 1280×455, pensado para superponer sobre el lado izquierdo del hero.
+Todas las piezas Steam incluyen originales SVG y PNG.
+La hoja de identidad es una vista de presentación; no sustituye las piezas originales.
+Proyecto independiente, no oficial.

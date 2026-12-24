@@ -1,7 +1,7 @@
 //! Keeps the sign-in between launches: in the system keyring when it answers,
 //! otherwise in a file only this user can read.
 
-use faro_ticket::{wipe, Region, Ticket};
+use afk_ticket::{wipe, Region, Ticket};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -79,16 +79,16 @@ impl Sessions {
     }
 
     pub fn load(&self) -> Result<(Ticket, Info), String> {
-        let info = self.info().ok_or("No hay sesión guardada. Ejecuta: faro login")?;
+        let info = self.info().ok_or("No hay sesión guardada. Ejecuta: afk login")?;
         let mut secret = match info.place {
             Place::Keyring => self
                 .ask_keyring(&["lookup"], "ticket", None)
-                .ok_or("El llavero no responde o está bloqueado. Desbloquéalo o ejecuta: faro login")?,
+                .ok_or("El llavero no responde o está bloqueado. Desbloquéalo o ejecuta: afk login")?,
             Place::File => fs::read(self.folder.join("ticket")).map_err(|e| format!("No puedo leer la sesión: {e}"))?,
         };
         let ticket = std::str::from_utf8(&secret).ok().and_then(|text| Ticket::parse(text.trim_end()));
         wipe(&mut secret);
-        Ok((ticket.ok_or("La sesión guardada está dañada. Ejecuta: faro login")?, info))
+        Ok((ticket.ok_or("La sesión guardada está dañada. Ejecuta: afk login")?, info))
     }
 
     /// Fails when a secret is still there, so a sign-out never lies.
@@ -114,13 +114,13 @@ impl Sessions {
 
     /// Whether the keyring works here, tried with a value that is no secret.
     pub fn keyring_works(&self) -> bool {
-        let works = self.keyring_keeps("test", "faro");
+        let works = self.keyring_keeps("test", "afk");
         let _ = self.ask_keyring(&["clear"], "test", None);
         works
     }
 
     fn keyring_keeps(&self, name: &str, value: &str) -> bool {
-        self.ask_keyring(&["store", "--label=Faro"], name, Some(value)).is_some()
+        self.ask_keyring(&["store", "--label=AFK"], name, Some(value)).is_some()
             && self.ask_keyring(&["lookup"], name, None).is_some_and(|mut found| {
                 let same = found.trim_ascii_end() == value.as_bytes();
                 wipe(&mut found);

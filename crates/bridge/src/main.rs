@@ -9,7 +9,7 @@ mod registry;
 
 #[cfg(windows)]
 fn main() {
-    use faro_ticket::{wipe, Request, OK, REQUEST_LIMIT};
+    use afk_ticket::{wipe, Request, OK, REQUEST_LIMIT};
     use std::io::Read;
 
     let mut input = Vec::with_capacity(REQUEST_LIMIT + 1);
@@ -25,7 +25,7 @@ fn main() {
     match result {
         Ok(()) => println!("{OK}"),
         Err(reason) => {
-            println!("faro-bridge: {reason}");
+            println!("afk-bridge: {reason}");
             std::process::exit(1);
         }
     }
@@ -33,6 +33,6 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("faro-bridge only runs under Windows or Wine");
+    eprintln!("afk-bridge only runs under Windows or Wine");
     std::process::exit(2);
 }

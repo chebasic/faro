@@ -9,7 +9,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      BRIDGE: target/x86_64-pc-windows-gnu/release/faro-bridge.exe
+      BRIDGE: target/x86_64-pc-windows-gnu/release/afk-bridge.exe
       WINEDEBUG: -all
       CC_x86_64_unknown_linux_musl: musl-gcc
     steps:
@@ -29,25 +29,25 @@ jobs:
         run: |
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked -p faro-bridge --target x86_64-pc-windows-gnu -- -D warnings
+          cargo clippy --locked -p afk-bridge --target x86_64-pc-windows-gnu -- -D warnings
       - name: Build
         run: |
-          cargo build --locked --release -p faro --target x86_64-unknown-linux-musl
-          cargo build --locked --release -p faro-bridge --target x86_64-pc-windows-gnu
+          cargo build --locked --release -p afk --target x86_64-unknown-linux-musl
+          cargo build --locked --release -p afk-bridge --target x86_64-pc-windows-gnu
       - name: Try the bridge under Wine with a made-up ticket
         run: |
           set -o pipefail
           ask() { printf "$1" | wine "$BRIDGE" | tr -d '\r' | tee /dev/stderr; }
           wineboot -i; wineserver -w
-          ask 'FARO-1\nstore\nEU-0123456789abcdef0123456789abcdef-123456\nEU\n' | grep -qx 'faro-bridge: ok'
+          ask 'AFK-1\nstore\nEU-0123456789abcdef0123456789abcdef-123456\nEU\n' | grep -qx 'afk-bridge: ok'
           wineserver -w   # the next request must read it back from disk
-          ask 'FARO-1\nprobe\n' | grep -qx 'faro-bridge: ok'
-          ask 'FARO-1\nclear\n' | grep -qx 'faro-bridge: ok'
-          (ask 'FARO-1\nprobe\n' || true) | grep -qx 'faro-bridge: no ticket stored'
+          ask 'AFK-1\nprobe\n' | grep -qx 'afk-bridge: ok'
+          ask 'AFK-1\nclear\n' | grep -qx 'afk-bridge: ok'
+          (ask 'AFK-1\nprobe\n' || true) | grep -qx 'afk-bridge: no ticket stored'
       - name: Collect
         run: |
           mkdir -p dist
-          cp target/x86_64-unknown-linux-musl/release/faro "$BRIDGE" dist/
+          cp target/x86_64-unknown-linux-musl/release/afk "$BRIDGE" dist/
       - uses: actions/upload-artifact@v4
         with:
           name: programs
@@ -67,22 +67,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libfontconfig1-dev libudev-dev
       - name: Build
-        run: cargo build --locked --release -p faro-ui --target x86_64-unknown-linux-gnu
+        run: cargo build --locked --release -p afk-ui --target x86_64-unknown-linux-gnu
       - uses: actions/download-artifact@v4
         with:
           name: programs
           path: programs
       - name: Package
         run: |
-          mkdir -p dist/faro
-          cp target/x86_64-unknown-linux-gnu/release/faro-ui programs/faro programs/faro-bridge.exe dist/faro/
-          cp scripts/install-steamdeck.sh GUIA.md LICENSE NOTICE.md dist/faro/
-          chmod +x dist/faro/faro dist/faro/faro-ui dist/faro/install-steamdeck.sh
-          tar -C dist -czf dist/faro.tar.gz faro
-          (cd dist && sha256sum faro.tar.gz | tee faro.tar.gz.sha256)
+          mkdir -p dist/afk
+          cp target/x86_64-unknown-linux-gnu/release/afk-ui programs/afk programs/afk-bridge.exe dist/afk/
+          cp scripts/install-steamdeck.sh GUIA.md LICENSE NOTICE.md dist/afk/
+          chmod +x dist/afk/afk dist/afk/afk-ui dist/afk/install-steamdeck.sh
+          tar -C dist -czf dist/afk.tar.gz afk
+          (cd dist && sha256sum afk.tar.gz | tee afk.tar.gz.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: faro-steamdeck
+          name: afk-steamdeck
           path: |
-            dist/faro.tar.gz
-            dist/faro.tar.gz.sha256
+            dist/afk.tar.gz
+            dist/afk.tar.gz.sha256

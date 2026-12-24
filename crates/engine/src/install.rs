@@ -7,7 +7,7 @@ use crate::key::Key;
 use crate::net::{Files, Release, Server, parallel};
 use crate::text::Config;
 use crate::{Outcome, Pause, blte, fail, index, manifest, sync_folder, write_file};
-use faro_api::{Phase, Progress};
+use afk_api::{Phase, Progress};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
@@ -21,7 +21,7 @@ pub const PRODUCT: &str = "wowf";
 pub const LANGUAGES: [&str; 10] =
     ["enUS", "deDE", "esES", "esMX", "frFR", "ruRU", "koKR", "ptBR", "zhTW", "zhCN"];
 const FOLDER: &str = "_forever_";
-/// Faro's own files, inside the installation.
+/// AFK's own files, inside the installation.
 const OWN: &str = ".faro";
 /// Left free on the disk, for the indexes and for the game itself.
 const MARGIN: u64 = 2 << 30;
@@ -111,7 +111,7 @@ impl Installation {
         let file = OpenOptions::new().create(true).append(true).open(self.own("lock"))?;
         match file.try_lock() {
             Ok(()) => Ok(file),
-            Err(TryLockError::WouldBlock) => fail("El juego está abierto o Faro ya trabaja en él"),
+            Err(TryLockError::WouldBlock) => fail("El juego está abierto o AFK ya trabaja en él"),
             Err(TryLockError::Error(error)) => Err(error.into()),
         }
     }
@@ -588,7 +588,7 @@ fn choice(text: &str) -> Outcome<Choice> {
             language: language.clone(),
             high_res: config.number("high_res", 0) == Some(1),
         }),
-        _ => fail("Los datos de Faro sobre la instalación están dañados"),
+        _ => fail("Los datos de AFK sobre la instalación están dañados"),
     }
 }
 
@@ -725,7 +725,7 @@ mod tests {
         place.cancel().unwrap();
         assert_eq!(place.status().unwrap(), Status::Installed(old));
         assert_eq!(fs::read(folder.path().join("_forever_/Wow.exe")).unwrap(), b"game 1.0");
-        // As the game sees it: from the indexes, without Faro's journal.
+        // As the game sees it: from the indexes, without AFK's journal.
         let store = Store::open(folder.path().join("Data/data"), folder.path().join("unused"), false).unwrap();
         assert!(files.iter().all(|(key, data)| store.read(*key).is_ok_and(|found| found == *data)));
         assert_eq!(run(&place, Work::Update, &site).unwrap().version, "1.1");
@@ -766,11 +766,11 @@ mod tests {
     }
 
     /// Against Blizzard's own servers, with an installation cut short in the
-    /// folder `FARO_LIVE`: finishes it with only what has arrived so far.
+    /// folder `AFK_LIVE`: finishes it with only what has arrived so far.
     #[test]
     #[ignore = "uses the network and a partial installation"]
     fn finishes_a_part_of_the_real_game() {
-        let place = Installation::new(std::env::var("FARO_LIVE").unwrap());
+        let place = Installation::new(std::env::var("AFK_LIVE").unwrap());
         let Status::Unfinished(choice) = place.status().unwrap() else { panic!("nothing to finish") };
         let (server, pause) = (Server::default(), Pause::default());
         let mut store = Store::open(place.root.join("Data/data"), place.own("journal"), false).unwrap();

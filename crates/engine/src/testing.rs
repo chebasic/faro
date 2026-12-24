@@ -10,16 +10,17 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 pub struct Folder(PathBuf);
 
 impl Folder {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("faro-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("afk-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = std::env::temp_dir().join(name);
         fs::create_dir(&path).unwrap();
         Self(path.canonicalize().unwrap())
@@ -50,6 +51,7 @@ struct Shared {
     /// Paths already asked for, when first answers are to be cut in half.
     cut: Mutex<Option<HashSet<String>>>,
     sent: AtomicUsize,
+    held: AtomicBool,
 }
 
 impl Site {
@@ -81,6 +83,12 @@ impl Site {
 
     pub fn cut_connections(&self) {
         *self.shared.cut.lock().unwrap() = Some(HashSet::new());
+    }
+
+    /// While held, requests for part of a file get no answer, so a download
+    /// cannot end before its test is done with it.
+    pub fn hold(&self, held: bool) {
+        self.shared.held.store(held, Ordering::Relaxed);
     }
 
     fn put(&self, path: String, data: Vec<u8>) {
@@ -177,6 +185,9 @@ impl Shared {
             Some((start, end)) => ("206 Partial", start.parse().unwrap(), end.parse().map_or(data.len(), |end: usize| end + 1)),
             None => ("200 OK", 0, data.len()),
         };
+        while range.is_some() && self.held.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(10));
+        }
         let mut body = &data[start..end];
         let head = format!(
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n",

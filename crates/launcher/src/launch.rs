@@ -1,7 +1,7 @@
 //! Hands the ticket to the game and starts it under Proton.
 
 use crate::steam::{Proton, Runtime};
-use faro_ticket::{wipe, Request, OK};
+use afk_ticket::{wipe, Request, OK};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ impl Launcher<'_> {
         // reads the registry from disk. So this one must have saved it.
         self.settle()?;
         let answer = String::from_utf8_lossy(&output.stdout);
-        let answer = answer.lines().map(str::trim).find(|line| line.starts_with("faro-bridge:"));
+        let answer = answer.lines().map(str::trim).find(|line| line.starts_with("afk-bridge:"));
         match (answer, sent) {
             (Some(OK), Some(Ok(()))) if output.status.success() => Ok(()),
             (Some(reason), _) if reason != OK => Err(format!("El puente ha fallado: {reason}")),
@@ -136,7 +136,7 @@ impl Launcher<'_> {
 mod tests {
     use super::*;
     use crate::testing::{script, Folder};
-    use faro_ticket::{Region, Ticket};
+    use afk_ticket::{Region, Ticket};
     use std::fs;
 
     const SAMPLE: &str = "EU-0123456789abcdef0123456789abcdef-123456";
@@ -172,7 +172,7 @@ mod tests {
             proton: &stage.proton,
             steam: root,
             data: &root.join("data"),
-            bridge: &root.join("faro-bridge.exe"),
+            bridge: &root.join("afk-bridge.exe"),
             game: &root.join("wow/_forever_/Wow.exe"),
         })
     }
@@ -191,14 +191,14 @@ mod tests {
         let steps: Vec<_> = log.lines().collect();
         assert_eq!(steps.len(), 5, "{log}");
         assert!(steps[0].starts_with("proton run ") && steps[1] == "wineserver -w");
-        assert!(steps[2].ends_with("faro-bridge.exe") && steps[3] == "wineserver -w");
+        assert!(steps[2].ends_with("afk-bridge.exe") && steps[3] == "wineserver -w");
         assert!(steps[4].starts_with("proton waitforexitandrun ") && steps[4].ends_with("Wow.exe -launcherlogin -uid wowf"));
         assert!(!log.contains("0123456789"), "the ticket reached a command line");
     }
 
     #[test]
     fn a_silent_or_failed_bridge_is_an_error() {
-        for wine in ["cat > /dev/null", "cat > /dev/null; echo 'faro-bridge: no'; exit 1", "exit 0"] {
+        for wine in ["cat > /dev/null", "cat > /dev/null; echo 'afk-bridge: no'; exit 1", "exit 0"] {
             let stage = stage(wine);
             assert!(with(&stage, |launcher| launcher.ask_bridge(&Request::Probe)).is_err(), "{wine}");
         }

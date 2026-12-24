@@ -110,11 +110,11 @@ pub enum Request {
     Clear,
 }
 
-const MAGIC: &str = "FARO-1";
+const MAGIC: &str = "AFK-1";
 pub const REQUEST_LIMIT: usize = 512;
 /// The bridge's answer. Wine can exit with 0 when its server dies, so the exit
 /// code alone proves nothing.
-pub const OK: &str = "faro-bridge: ok";
+pub const OK: &str = "afk-bridge: ok";
 
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
@@ -203,14 +203,14 @@ mod tests {
 
     #[test]
     fn malformed_requests_are_refused() {
-        let store = format!("FARO-1\nstore\n{SAMPLE}\nEU\n");
+        let store = format!("AFK-1\nstore\n{SAMPLE}\nEU\n");
         for bad in [
             String::new(),
-            "FARO-1\nprobe".into(),
-            "FARO-2\nprobe\n".into(),
-            "FARO-1\nprobe\nextra\n".into(),
-            format!("FARO-1\nstore\n{SAMPLE}\neu\n"),
-            format!("FARO-1\nstore\n{SAMPLE}\nXX\n"),
+            "AFK-1\nprobe".into(),
+            "AFK-2\nprobe\n".into(),
+            "AFK-1\nprobe\nextra\n".into(),
+            format!("AFK-1\nstore\n{SAMPLE}\neu\n"),
+            format!("AFK-1\nstore\n{SAMPLE}\nXX\n"),
             format!("{store}extra\n"),
             "x".repeat(REQUEST_LIMIT + 1),
         ] {

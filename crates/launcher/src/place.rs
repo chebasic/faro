@@ -1,9 +1,9 @@
-//! Where everything is: Faro's own files, the game and the disks it can go to.
+//! Where everything is: AFK's own files, the game and the disks it can go to.
 
 use crate::session::{private_folder, Sessions};
 use crate::steam::{self, Steam};
-use faro_api::Location;
-use faro_engine::{free_space, Error};
+use afk_api::Location;
+use afk_engine::{free_space, Error};
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ const NAME: &str = "WoW Forever";
 pub struct Place {
     pub home: PathBuf,
     pub data: PathBuf,
-    /// Faro's programs.
+    /// AFK's programs.
     pub programs: PathBuf,
 }
 
@@ -41,10 +41,10 @@ impl Place {
         self.data.join("launches.tsv")
     }
 
-    /// The Windows program that hands over the session, shipped next to Faro.
+    /// The Windows program that hands over the session, shipped next to AFK.
     pub fn bridge(&self) -> Result<PathBuf, String> {
-        let path = self.programs.join("faro-bridge.exe");
-        if path.is_file() { Ok(path) } else { Err("Falta faro-bridge.exe. Debe estar junto a Faro".into()) }
+        let path = self.programs.join("afk-bridge.exe");
+        if path.is_file() { Ok(path) } else { Err("Falta afk-bridge.exe. Debe estar junto a AFK".into()) }
     }
 
     /// Where the game is, or where it goes unless told otherwise.
@@ -126,7 +126,7 @@ fn unescape(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The executable in the folder given, in Faro's own or in one of Steam's.
+/// The executable in the folder given, in AFK's own or in one of Steam's.
 pub fn game_with(place: &Place, steam: &Steam, folder: Option<&str>) -> Result<PathBuf, String> {
     if let Some(folder) = folder {
         return steam::executable(Path::new(folder));

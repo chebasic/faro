@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use faro_api::{
+use afk_api::{
     Account, Artwork, Backend, Command, Game, Location, Phase, Progress, Region, Snapshot, State,
 };
 

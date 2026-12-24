@@ -5,7 +5,7 @@
 //! - `XXYYYYYYYY.idx`: 16 indexes (bucket XX, generation YYYYYYYY) from the
 //!   first 9 bytes of a key to its place.
 //!
-//! Faro only adds. New files go after everything else, and a journal of its
+//! AFK only adds. New files go after everything else, and a journal of its
 //! own lists them until new indexes do. The journal never names a file before
 //! it is safely on disk, so a power cut costs a few megabytes at most.
 //!
@@ -109,7 +109,7 @@ impl Store {
             store.replay(journal)?;
         }
         if unpublished {
-            // Nobody but Faro has written here, so what the journal does not
+            // Nobody but AFK has written here, so what the journal does not
             // name is an unfinished write.
             for segment in segments {
                 let files = store.files.values().filter(|place| place.segment == segment);
@@ -334,7 +334,7 @@ impl Store {
     }
 
     fn replay(&mut self, journal: Journal) -> Outcome {
-        // The same indexes as when the journal began: only Faro has written.
+        // The same indexes as when the journal began: only AFK has written.
         let undisturbed = journal.generations == self.generations;
         for (key, place) in &journal.rows {
             let prefix = key.prefix();
@@ -387,7 +387,7 @@ impl Store {
     }
 }
 
-/// What Faro has added since the last indexes: a start with the storage's base
+/// What AFK has added since the last indexes: a start with the storage's base
 /// key and the generations then current, and a row for each file. A row of
 /// size 0 means the file is no longer trusted.
 struct Journal {

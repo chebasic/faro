@@ -38,9 +38,11 @@ jobs:
         run: |
           set -o pipefail
           ask() { printf "$1" | wine "$BRIDGE" | tr -d '\r' | tee /dev/stderr; }
-          wineboot -i; wineserver -w
+          # Some Ubuntu packages keep wineserver out of the PATH.
+          server=$(command -v wineserver || find /usr/lib -name 'wineserver*' -type f -perm -u+x | head -n 1)
+          wineboot -i; "$server" -w
           ask 'AFK-1\nstore\nEU-0123456789abcdef0123456789abcdef-123456\nEU\n' | grep -qx 'afk-bridge: ok'
-          wineserver -w   # the next request must read it back from disk
+          "$server" -w      # the next request must read it back from disk
           ask 'AFK-1\nprobe\n' | grep -qx 'afk-bridge: ok'
           ask 'AFK-1\nclear\n' | grep -qx 'afk-bridge: ok'
           (ask 'AFK-1\nprobe\n' || true) | grep -qx 'afk-bridge: no ticket stored'

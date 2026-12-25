@@ -88,3 +88,25 @@ jobs:
           path: |
             dist/afk.tar.gz
             dist/afk.tar.gz.sha256
+
+  # A tag such as v0.2.0 publishes that version. Installed copies of AFK find it
+  # in the latest release, and check it against the SHA-256 that GitHub gives.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag is the version of the programs
+        run: grep -qxF "version = \"${TAG#v}\"" Cargo.toml
+      - uses: actions/download-artifact@v4
+        with:
+          name: afk-steamdeck
+          path: dist
+      - name: Publish
+        run: gh release create "$TAG" dist/afk.tar.gz dist/afk.tar.gz.sha256 --verify-tag --title "AFK ${TAG#v}" --generate-notes

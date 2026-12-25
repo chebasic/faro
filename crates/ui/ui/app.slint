@@ -12,6 +12,10 @@ export struct TileData {
     badge: string,
     progress: float,
     busy: bool,
+    // The card that opens the catalogue.
+    add: bool,
+    // It cannot be installed yet.
+    dimmed: bool,
 }
 
 export struct RowData {
@@ -26,7 +30,8 @@ export struct RowData {
 export struct NoticeData {
     title: string,
     text: string,
-    bad: bool,
+    // "", "good" or "bad".
+    tone: string,
 }
 
 export struct Hint {
@@ -126,6 +131,35 @@ component Card inherits Rectangle {
                 height: parent.height;
                 source: root.tile.art;
                 image-fit: cover;
+            }
+
+            if tile.dimmed: Rectangle {
+                background: root.focused ? #0a091060 : #0a0910a0;
+            }
+            if tile.add: Rectangle {
+                background: @linear-gradient(160deg, #3a3746 0%, #24222e 100%);
+
+                Rectangle {
+                    y: parent.height * 0.3;
+                    width: 64 * root.u;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: root.focused ? #f2b84b : #ffffff1c;
+
+                    for upright in [false, true]: Rectangle {
+                        width: (upright ? 4 : 26) * root.u;
+                        height: (upright ? 26 : 4) * root.u;
+                        border-radius: 2 * root.u;
+                        background: root.focused ? #17151f : white;
+                    }
+                }
+                Text {
+                    y: parent.height * 0.72;
+                    text: "Añadir juego";
+                    color: white;
+                    font-size: 16 * root.u;
+                    font-weight: 600;
+                }
             }
 
             // The name, over a shade.
@@ -291,23 +325,56 @@ export component AppWindow inherits Window {
 
     in property <[Hint]> hints;
 
+    in property <[TileData]> catalog;
+    in property <bool> catalog-open;
+    // It is there to pick the first game.
+    in property <bool> choosing;
+    in property <int> pick-row;
+    in property <int> pick-column;
+
+    // Which of the first steps is showing, from 1; none is 0.
+    in property <int> setup-step;
+    in property <int> setup-steps;
+    property <bool> home: !root.catalog-open && root.setup-step == 0;
+
     // The splash, over everything else. It rests at its end, where it is gone.
     in-out property <float> splash-at: SplashScript.end;
-    out property <bool> splash-playing: root.splash-at < SplashScript.exit;
+    // Until we walk in, it takes all the input.
+    property <bool> splash-entered: true;
+    out property <bool> splash-playing: !root.splash-entered;
+    // It has nothing more to show and waits for `enter-splash`.
+    out property <bool> splash-waiting: !root.splash-entered && root.splash-at >= SplashScript.exit;
+    in property <string> splash-note;
+    in property <float> splash-progress;
     property <duration> splash-run: 0ms;
     animate splash-at { duration: root.splash-run; }
+    // On its first frame, and still.
+    public function prepare-splash() {
+        root.splash-entered = false;
+        root.splash-run = 0ms;
+        root.splash-at = 0;
+    }
     public function play-splash() {
+        root.splash-run = (SplashScript.exit - root.splash-at) * 1ms;
+        root.splash-at = SplashScript.exit;
+    }
+    public function enter-splash() {
+        root.splash-entered = true;
         root.splash-run = (SplashScript.end - root.splash-at) * 1ms;
         root.splash-at = SplashScript.end;
     }
     // Skipping plays what is left three times as fast.
     public function skip-splash() {
-        root.splash-run = (SplashScript.end - root.splash-at) * 1ms / 3;
-        root.splash-at = SplashScript.end;
+        if root.splash-at < SplashScript.exit {
+            root.splash-run = (SplashScript.exit - root.splash-at) * 1ms / 3;
+            root.splash-at = SplashScript.exit;
+        }
     }
 
     callback key(string);
     callback tile-tapped(int, int);
+    callback pick-tapped(int, int);
+    callback splash-tapped();
     callback row-tapped(int);
     callback top-tapped(int);
     callback hint-tapped(string);
@@ -347,6 +414,7 @@ export component AppWindow inherits Window {
 
     // Title, state and version.
     VerticalLayout {
+        visible: root.home;
         x: 56 * root.u;
         y: 48 * root.u;
         width: 620 * root.u;
@@ -425,6 +493,7 @@ export component AppWindow inherits Window {
 
     // Clock, AFK's menu, notices and account.
     Glass {
+        visible: root.home;
         height: 52 * root.u;
         width: capsule-row.preferred-width;
         x: root.width - self.width - 40 * root.u;
@@ -555,6 +624,7 @@ export component AppWindow inherits Window {
     animate scroll { duration: root.motion; easing: ease-out; }
 
     Path {
+        visible: root.home;
         width: 34 * root.u;
         height: 12 * root.u;
         x: (parent.width - self.width) / 2;
@@ -569,7 +639,7 @@ export component AppWindow inherits Window {
     }
 
     Glass {
-        visible: root.tiles.length > 0;
+        visible: root.home;
         x: root.shelf-x;
         y: root.shelf-y;
         width: root.shelf-width;
@@ -585,6 +655,7 @@ export component AppWindow inherits Window {
     }
 
     Rectangle {
+        visible: root.home;
         x: root.shelf-x;
         y: root.shelf-y;
         width: root.shelf-width;
@@ -606,6 +677,67 @@ export component AppWindow inherits Window {
         }
     }
 
+    // The catalogue: every game, in rows that slide under its title.
+    property <length> grid-x: (root.width - 7 * root.card-width - 6 * root.gap) / 2;
+    property <length> grid-y: 196 * root.u;
+    property <length> grid-height: root.height - root.grid-y - 62 * root.u;
+    property <length> grid-row: root.card-height + 24 * root.u;
+    property <int> grid-rows: ceil(root.catalog.length / 7);
+    property <length> grid-scroll: max(0px, min(
+        root.grid-rows * root.grid-row + 2 * root.pad - root.grid-height,
+        root.pad + root.pick-row * root.grid-row - (root.grid-height - root.card-height) / 2));
+    animate grid-scroll { duration: root.motion; easing: ease-out; }
+
+    if root.catalog-open && root.setup-step == 0: Rectangle {
+        Rectangle { background: #0d0b1390; }
+
+        VerticalLayout {
+            x: root.grid-x;
+            y: 40 * root.u;
+            width: root.width - 2 * root.grid-x;
+            alignment: start;
+            spacing: 6 * root.u;
+
+            Text {
+                text: root.choosing ? "Elige tu primer juego" : "Catálogo de Battle.net";
+                color: #f2b84b;
+                font-size: 19 * root.u;
+                font-weight: 600;
+            }
+            Text {
+                text: root.game-title;
+                color: white;
+                font-size: 38 * root.u;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.status + (root.detail != "" ? " · " + root.detail : "");
+                color: #ffffffd0;
+                font-size: 18 * root.u;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            y: root.grid-y;
+            height: root.grid-height;
+            clip: true;
+
+            for tile in root.catalog: Card {
+                u: root.u;
+                motion: root.motion;
+                tile: tile;
+                focused: tile.row == root.pick-row && tile.column == root.pick-column;
+                width: root.card-width;
+                height: root.card-height;
+                x: root.grid-x + tile.column * (root.card-width + root.gap);
+                y: root.pad + tile.row * root.grid-row - root.grid-scroll;
+                z: self.focused ? 2 : 1;
+                tapped => { root.pick-tapped(tile.row, tile.column); }
+            }
+        }
+    }
+
     // A panel over a frosted, dimmed screen.
     if root.panel-open: Rectangle {
         z: 10;
@@ -613,7 +745,8 @@ export component AppWindow inherits Window {
         // Lighter beside a sheet, to keep the background in sight.
         Rectangle { background: root.panel-side ? #05060c40 : #05060c78; }
         TouchArea {
-            clicked => { root.hint-tapped("back"); }
+            // The first steps are not left by a stray touch.
+            clicked => { if root.setup-step == 0 { root.hint-tapped("back"); } }
         }
 
         Glass {
@@ -639,6 +772,27 @@ export component AppWindow inherits Window {
                 spacing: (root.panel-side ? 10 : 12) * root.u;
                 alignment: start;
 
+                if root.setup-step > 0: HorizontalLayout {
+                    alignment: center;
+                    spacing: 8 * root.u;
+                    padding-bottom: 8 * root.u;
+
+                    for i in root.setup-steps: Rectangle {
+                        width: (i + 1 == root.setup-step ? 28 : 8) * root.u;
+                        height: 8 * root.u;
+                        border-radius: 4 * root.u;
+                        background: i < root.setup-step ? #f2b84b : #ffffff38;
+                    }
+                }
+                if root.setup-step == 1: HorizontalLayout {
+                    alignment: center;
+
+                    Image {
+                        source: @image-url("../assets/afk-icon.png");
+                        width: 104 * root.u;
+                        height: 104 * root.u;
+                    }
+                }
                 Text {
                     text: root.panel-title;
                     color: white;
@@ -667,7 +821,7 @@ export component AppWindow inherits Window {
                                 y: 6 * root.u;
                                 height: 8 * root.u;
                                 border-radius: 4 * root.u;
-                                background: notice.bad ? #ff8a80 : #f2b84b;
+                                background: notice.tone == "bad" ? #ff8a80 : notice.tone == "good" ? #6ee7a0 : #f2b84b;
                             }
                         }
                         VerticalLayout {
@@ -856,6 +1010,8 @@ export component AppWindow inherits Window {
         height: root.height;
         at: root.splash-at;
         u: root.u;
-        skip => { root.skip-splash(); }
+        note: root.splash-note;
+        progress: root.splash-progress;
+        skip => { root.splash-tapped(); }
     }
 }

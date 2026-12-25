@@ -26,28 +26,32 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "afk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "afk-api",
  "afk-engine",
  "afk-ticket",
+ "flate2",
+ "ring",
+ "serde_json",
+ "tar",
  "ureq",
 ]
 
 [[package]]
 name = "afk-api"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "afk-bridge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "afk-ticket",
 ]
 
 [[package]]
 name = "afk-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "afk-api",
  "flate2",
@@ -59,11 +63,11 @@ dependencies = [
 
 [[package]]
 name = "afk-ticket"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "afk-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "afk",
  "afk-api",

@@ -22,6 +22,28 @@ pub struct Snapshot {
     pub games: Vec<Game>,
     /// Where a game can be installed: the internal drive, a microSD card.
     pub locations: Vec<Location>,
+    /// There is a browser to sign in with.
+    pub browser: bool,
+    pub upgrade: Upgrade,
+}
+
+/// A new version of AFK itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Upgrade {
+    /// This copy was not made by the installer, so it does not replace itself.
+    Unsupported,
+    /// Nobody has asked yet.
+    Unknown,
+    Checking,
+    /// This is the newest version.
+    Current,
+    Available { version: String },
+    /// `total` is never zero.
+    Downloading { version: String, done: u64, total: u64 },
+    /// It takes effect the next time AFK opens.
+    Ready { version: String },
+    /// What went wrong, for the user.
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +70,11 @@ pub struct Game {
     /// What an installation takes, without and with the optional textures.
     pub size: u64,
     pub size_high_res: Option<u64>,
+    /// The Proton builds installed in Steam, the preferred one first.
+    pub protons: Vec<String>,
+    /// The one picked for this game, which may be gone from `protons`. `None`
+    /// leaves the choice to the engine.
+    pub proton: Option<String>,
 }
 
 /// Local image files. `None` until downloaded, or when there is no such image.
@@ -123,4 +150,10 @@ pub enum Command {
     /// Stops the work and forgets it. What was downloaded stays on disk.
     Cancel(String),
     Play(String),
+    /// Which Proton opens the game from now on.
+    SetProton { game: String, proton: Option<String> },
+    /// Asks whether there is a new version of AFK.
+    CheckUpgrade,
+    /// Downloads it, to use it the next time AFK opens.
+    Upgrade,
 }

@@ -26,7 +26,8 @@ const OWN: &str = ".faro";
 /// Left free on the disk, for the indexes and for the game itself.
 const MARGIN: u64 = 2 << 30;
 /// Files of one archive this close are asked for together, up to `SLICE`.
-const GAP: u64 = 64 << 10;
+/// What lies between them is thrown away, but costs less than another request.
+const GAP: u64 = 128 << 10;
 const SLICE: u64 = 4 << 20;
 
 /// What the user picks when installing. Updates keep it.

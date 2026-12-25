@@ -169,6 +169,29 @@ impl Site {
         self.put("/eu/wowf/cdns".into(), cdns.into_bytes());
         *self.shared.stored.lock().unwrap() = stored;
     }
+
+    /// The launcher's catalogue, with two games. One picture is missing.
+    #[cfg(test)]
+    pub(crate) fn publish_catalog(&self) {
+        let picture = |text: &str| self.put_file("data", text.as_bytes().to_vec());
+        let (one, two, logo) = (picture("cover a"), picture("cover b"), picture("logo a"));
+        let lost = Key::of(b"lost");
+        let fragment = format!(
+            r#"{{"products": [
+                {{"id": "A", "base": {{"key_art": "1", "logo": "3", "background": "4"}}}},
+                {{"id": "B", "base": {{"key_art": "1", "types": {{"old": {{"key_art": "2"}}}}}}}}],
+            "files": {{"default": {{
+                "1": {{"name": "a.jpg", "hash": "{one}"}}, "2": {{"name": "b.PNG", "hash": "{two}"}},
+                "3": {{"name": "c.png", "hash": "{logo}"}}, "4": {{"name": "d.jpg", "hash": "{lost}"}}}}}}}}"#
+        );
+        let fragment = self.put_file("data", fragment.into_bytes());
+        let root = self.put_file("data", format!(r#"{{"fragments": [{{"hash": "{fragment}"}}]}}"#).into_bytes());
+        let build = self.put_file("config", format!("root = {root}\n").into_bytes());
+        let versions = format!("Region!STRING:0|BuildConfig!HEX:16\nPUB-3|{build}\n");
+        self.put("/eu/catalogs/versions".into(), versions.into_bytes());
+        let cdns = format!("Name!STRING:0|Path!STRING:0|Hosts!STRING:0\neu|tpr|{}\n", self.address);
+        self.put("/eu/catalogs/cdns".into(), cdns.into_bytes());
+    }
 }
 
 impl Shared {

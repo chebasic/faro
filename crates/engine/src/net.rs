@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const WORKERS: usize = 8;
+/// Blizzard's servers take up to a second or two to start each answer, and
+/// the game is tens of thousands of requests: most connections are waiting.
+const WORKERS: usize = 64;
 const ATTEMPTS: u32 = 7;
 /// No file is this large. More means something is wrong.
 const LIMIT: u64 = 1 << 30;
@@ -56,6 +58,7 @@ impl Server {
             .timeout_recv_response(Some(Duration::from_secs(30)))
             // Long downloads are cut here, and go on with another request.
             .timeout_recv_body(Some(Duration::from_secs(60)))
+            .max_idle_connections(WORKERS)
             .max_idle_connections_per_host(WORKERS)
             .build()
             .new_agent();

@@ -8,6 +8,7 @@ pub mod place;
 pub mod play;
 pub mod session;
 pub mod steam;
+pub mod upgrade;
 #[cfg(test)]
 mod testing;
 

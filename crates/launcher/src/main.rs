@@ -2,7 +2,7 @@
 //! hands the ticket to the game and measures how long a sign-in lasts.
 
 use afk_api::{Phase, Progress};
-use afk_engine::{Choice, Installation, Pause, Server, Status, Work};
+use afk_engine::{Choice, Installation, Pause, Server, Status, Work, PRODUCT};
 use afk_launcher::place::{game_with, message, Place};
 use afk_launcher::play::{self, Step};
 use afk_launcher::session::{self, now};
@@ -234,7 +234,9 @@ fn hidden_line(prompt: &str) -> Outcome<String> {
 fn play(place: &Place, options: &Options) -> Outcome {
     let steam = Steam::find(&place.home).ok_or("No encuentro Steam")?;
     let game = game(place, &steam, options)?;
-    let played = play::play(place, &steam, options.get("--proton"), &game, &mut |step| match step {
+    let kept = place.proton(PRODUCT);
+    let proton = options.get("--proton").or(kept.as_deref());
+    let played = play::play(place, &steam, proton, &game, &mut |step| match step {
         Step::Preparing(proton) => println!("Preparando {proton}…"),
         Step::Opening(age) => println!("Abriendo WoW: Forever con una sesión de hace {}…", duration(age)),
     })?;

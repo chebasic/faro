@@ -16,7 +16,7 @@ mod text;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use artwork::{Wanted, fetch as fetch_artwork};
+pub use artwork::{Picture, Wanted, fetch as fetch_artwork};
 pub use install::{Choice, Installation, Installed, LANGUAGES, PRODUCT, Status, Work, free_space};
 pub use net::{Release, Server};
 

@@ -4,7 +4,7 @@
 color que la noche. Así que al principio está ahí, pero no se ve: hace falta que
 alguien encienda la luz. Al final entramos por la puerta, y dentro está la interfaz.
 
-**Duración.** 2,6 s. Sin sonido. Colores y trazados, los de la identidad: noche
+**Duración.** 2,6 s, más lo que tarde en cargar. Sin sonido. Colores y trazados, los de la identidad: noche
 #17151F, ámbar #F2B84B y crema #F4EFE4; composición del logo apilado.
 
 | Tiempo (ms) | Plano | Qué se ve |
@@ -14,13 +14,16 @@ alguien encienda la luz. Al final entramos por la puerta, y dentro está la inte
 | 550 – 1050 | La luz descubre la tienda | El ámbar se extiende en círculo desde la puerta hasta llenar el icono. La tienda aparece a contraluz. |
 | 950 – 1400 | El nombre | El icono sube a su sitio y debajo aparece «AFK». |
 | 1150 – 1500 | El lema | Aparece «away from Battle.net». |
-| 1500 – 1900 | Pausa | El logo completo, quieto. |
+| 1500 – 1900 | Pausa | El logo completo, quieto. Aquí espera a lo que falte por cargar; si tarda, sale una barra debajo. |
 | 1900 – 2600 | Entramos | Se va el texto, la luz de la puerta se vuelve transparente y deja ver la interfaz. La cámara avanza hasta cruzar la puerta. |
 
 ## Reglas
 
-- **No hace esperar.** Cualquier botón, tecla o toque lo pasa al triple de
-  velocidad; esa pulsación no llega a la interfaz. Desde que empieza «Entramos»,
+- **Espera lo justo.** En la pausa se abren las imágenes y, la primera vez, se
+  descargan las carátulas. A la red le da 5 s; a todo lo demás, 10 s. Lo que
+  falte entonces aparece después, ya dentro.
+- **Se puede apurar.** Cualquier botón, tecla o toque lo pasa al triple de
+  velocidad y deja de esperar a la red; esa pulsación no llega a la interfaz. Desde que empieza «Entramos»,
   la interfaz ya responde.
 - **No deslumbra.** El ámbar nunca llena la pantalla: al cruzar la puerta, lo que
   la rodea es la tienda, de color noche.

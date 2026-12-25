@@ -35,6 +35,8 @@ Para ir directamente a un estado, combina estas opciones:
 cargo run -p afk-ui -- --demo --state working --games 6
 cargo run -p afk-ui -- --demo --account expired --open account
 cargo run -p afk-ui -- --demo --state ready --screenshot inicio.png --size 1920x1080
+cargo run -p afk-ui -- --demo --open welcome
+cargo run -p afk-ui -- --demo --open catalog
 cargo run -p afk-ui -- --demo --splash 1700 --screenshot splash.png
 ```
 
@@ -50,20 +52,28 @@ evita). Para compilar allí hacen falta `pkg-config`, `libfontconfig1-dev` y
 | Opciones del juego | Menú (☰) | M |
 | Menú de AFK | Ver (⧉) | Tab |
 
+La primera vez, AFK guía por unos pasos: comprueba la consola, conecta la cuenta
+y abre el catálogo para elegir el primer juego. No salen si ya hay un juego o una
+sesión.
+
 También responde al tacto y al ratón. Mientras el juego está abierto o la
 ventana no tiene el foco, no lee el mando ni se redibuja. Las animaciones se
 quitan en «Ajustes», con `--reduce-motion` o con `AFK_REDUCED_MOTION=1`.
+
+En el menú del juego, «Compatibilidad» elige con qué Proton se abre, entre los
+que ya están instalados en Steam. AFK lo recuerda; en «Automático» prefiere
+Proton Experimental.
 
 El fondo también se elige en «Ajustes»: los de `brand/backgrounds/`, el
 abstracto o la imagen del juego.
 
 ### Otros juegos
 
-AFK puede enseñar en la estantería los demás juegos de Battle.net, aunque de
-momento no los instala ni los abre. Sus imágenes se descargan del catálogo
-público de Blizzard, el mismo que usa su launcher. AFK las baja solo, en
-segundo plano, la primera vez que se abre; los juegos aparecen al terminar. Para
-actualizarlas:
+La estantería solo tiene tus juegos y una tarjeta «+», que abre el catálogo de
+Battle.net. De momento, AFK solo instala y abre WoW: Forever; los demás salen
+como no disponibles. Sus imágenes se descargan del catálogo público de Blizzard,
+el mismo que usa su launcher. AFK las baja solo la primera vez que se abre, y
+cada una aparece en cuanto llega. Si falta alguna, para descargarla a mano:
 
 ```sh
 cargo run --release -p afk-ui -- --fetch-catalog
@@ -81,6 +91,20 @@ y ejecuta:
 ```
 
 Sin `--demo` quedará listo para el motor real.
+
+### Publicar una versión
+
+AFK busca versiones nuevas en las releases de este repositorio. Para publicar
+una, cambia `version` en `Cargo.toml`, ejecuta `cargo check` para que
+`Cargo.lock` la recoja, haz commit de los dos y sube una etiqueta con el mismo
+número:
+
+```bash
+git tag v0.2.0 && git push origin main v0.2.0
+```
+
+El flujo `build` compila el paquete y crea la release. Una versión solo se
+instala si su SHA-256 coincide con el que da GitHub y si arranca en la consola.
 
 La interfaz usa [Slint](https://slint.dev) con su licencia gratuita para
 aplicaciones de escritorio; ver [NOTICE.md](NOTICE.md).

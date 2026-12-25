@@ -4,16 +4,23 @@
 
 use std::collections::{HashMap, HashSet};
 
-use afk_api::{Account, Game, Phase, Snapshot, State};
+use afk_api::{Account, Game, Phase, Snapshot, State, Upgrade};
 
 /// What the side menu has room for.
 const KEPT: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    News,
+    Good,
+    Bad,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub title: String,
     pub text: String,
-    pub bad: bool,
+    pub tone: Tone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +41,8 @@ pub struct Notices {
     /// Games whose work the user called off: its end is no news.
     cancelled: HashSet<String>,
     expired: bool,
+    /// The last word on a new version of AFK.
+    upgrade: Option<Upgrade>,
 }
 
 impl Notices {
@@ -58,7 +67,8 @@ impl Notices {
         self.cancelled.insert(game.into());
     }
 
-    pub fn observe(&mut self, s: &Snapshot) {
+    /// With `auto`, a new version of AFK is no news until it is downloaded.
+    pub fn observe(&mut self, s: &Snapshot, auto: bool) {
         for game in &s.games {
             self.game(game);
         }
@@ -67,14 +77,34 @@ impl Notices {
             self.push("Tu sesión ha caducado", "Vuelve a iniciar sesión.", true);
         }
         self.expired = expired;
+        self.upgrade(&s.upgrade, auto);
+    }
+
+    fn upgrade(&mut self, now: &Upgrade, auto: bool) {
+        let (title, text) = match now {
+            Upgrade::Available { version } if !auto => (
+                format!("Hay una versión nueva: AFK {version}"),
+                "Descárgala en el menú de AFK.",
+            ),
+            Upgrade::Ready { version } => (
+                format!("AFK {version} está lista"),
+                "Se usará la próxima vez que abras AFK.",
+            ),
+            _ => return,
+        };
+        // Looking again finds the same one.
+        if self.upgrade.as_ref() != Some(now) {
+            self.upgrade = Some(now.clone());
+            self.push(&title, text, false);
+        }
     }
 
     fn game(&mut self, game: &Game) {
         let before = self.games.get(&game.id).copied();
         let now = match &game.state {
-            State::Working(p) => Seen::Working(
-                p.phase == Phase::Downloading || before == Some(Seen::Working(true)),
-            ),
+            State::Working(p) => {
+                Seen::Working(p.phase == Phase::Downloading || before == Some(Seen::Working(true)))
+            }
             State::UpdateAvailable { .. } => Seen::Update,
             State::Failed { .. } => Seen::Failed,
             _ => Seen::Idle,
@@ -115,7 +145,7 @@ impl Notices {
             Notice {
                 title: title.into(),
                 text: text.into(),
-                bad,
+                tone: if bad { Tone::Bad } else { Tone::News },
             },
         );
         self.list.truncate(KEPT);

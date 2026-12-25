@@ -37,7 +37,9 @@ pub fn play(
 ) -> Result<Played, String> {
     let protons = steam.protons();
     let proton = match proton {
-        Some(name) => protons.iter().find(|proton| proton.name == name).ok_or("No encuentro ese Proton")?,
+        Some(name) => protons.iter().find(|proton| proton.name == name).ok_or_else(|| {
+            format!("No encuentro «{name}» en Steam. Vuelve a instalarlo o elige otro Proton")
+        })?,
         None => protons
             .iter()
             .find(|proton| !matches!(proton.runtime, Runtime::Missing(_)))

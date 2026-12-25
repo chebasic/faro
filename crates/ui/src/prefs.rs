@@ -12,6 +12,10 @@ pub struct Preferences {
     pub reduce_motion: bool,
     pub region: Region,
     pub background: Background,
+    /// The first steps are done, or were skipped.
+    pub welcomed: bool,
+    /// New versions of AFK are downloaded without asking.
+    pub auto_upgrade: bool,
 }
 
 impl Default for Preferences {
@@ -20,6 +24,8 @@ impl Default for Preferences {
             reduce_motion: false,
             region: Region::Eu,
             background: Background::default(),
+            welcomed: false,
+            auto_upgrade: true,
         }
     }
 }
@@ -41,6 +47,8 @@ impl Preferences {
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("reduce_motion", v)) => p.reduce_motion = v == "1",
+                Some(("welcomed", v)) => p.welcomed = v == "1",
+                Some(("auto_upgrade", v)) => p.auto_upgrade = v == "1",
                 Some(("region", "us")) => p.region = Region::Us,
                 Some(("region", "kr")) => p.region = Region::Kr,
                 Some(("background", v)) => {
@@ -59,9 +67,11 @@ impl Preferences {
             Region::Kr => "kr",
         };
         format!(
-            "reduce_motion={}\nregion={region}\nbackground={}\n",
+            "reduce_motion={}\nregion={region}\nbackground={}\nwelcomed={}\nauto_upgrade={}\n",
             u8::from(self.reduce_motion),
-            self.background.name()
+            self.background.name(),
+            u8::from(self.welcomed),
+            u8::from(self.auto_upgrade)
         )
     }
 
@@ -93,6 +103,8 @@ mod tests {
             reduce_motion: true,
             region: Region::Kr,
             background: Background::StillnessWater,
+            welcomed: true,
+            auto_upgrade: false,
         };
         assert_eq!(Preferences::parse(&p.text()), p);
         assert_eq!(Preferences::parse("garbage"), Preferences::default());

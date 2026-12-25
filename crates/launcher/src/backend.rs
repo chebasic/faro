@@ -6,7 +6,8 @@ use crate::place::{message, Place};
 use crate::play::{play, Step};
 use crate::session::Info;
 use crate::steam::{executable, Steam};
-use afk_api::{Account, Artwork, Backend, Command, Game, Phase, Progress, Region, Snapshot, State};
+use crate::upgrade::{self, Release, Source};
+use afk_api::{Account, Artwork, Backend, Command, Game, Phase, Progress, Region, Snapshot, State, Upgrade};
 use afk_engine::{Choice, Error, Installation, Pause, Server, Status, Work, PRODUCT};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +23,8 @@ const LOOK: Duration = Duration::from_secs(5);
 /// How often to ask for updates, and how soon after a failure.
 const CHECK: Duration = Duration::from_secs(3600);
 const CHECK_AGAIN: Duration = Duration::from_secs(300);
+/// The same for AFK itself.
+const CHECK_UPGRADE: Duration = Duration::from_secs(6 * 3600);
 /// A game that fails sooner than this never really opened.
 const TOO_SOON: u64 = 20;
 const NO_BROWSER: &str = "Para iniciar sesión hace falta Chromium. En Modo Escritorio, instálalo desde Discover y vuelve a intentarlo.";
@@ -31,6 +34,7 @@ pub struct Engine(Arc<Shared>);
 struct Shared {
     place: Place,
     server: Server,
+    source: Source,
     inner: Mutex<Inner>,
     closing: Condvar,
     browser: fn(&Path) -> Option<Browser>,
@@ -53,16 +57,20 @@ struct Inner {
     missing: bool,
     /// When to ask for updates next.
     check: Instant,
+    /// The new version of AFK behind `snapshot.upgrade`.
+    release: Option<Release>,
+    /// When to ask for a new version of AFK next.
+    check_upgrade: Instant,
     closed: bool,
     threads: Vec<JoinHandle<()>>,
 }
 
 impl Engine {
     pub fn new(place: Place) -> Self {
-        Self::with(place, Server::default(), Browser::find)
+        Self::with(place, Server::default(), Source::default(), Browser::find)
     }
 
-    fn with(place: Place, server: Server, browser: fn(&Path) -> Option<Browser>) -> Self {
+    fn with(place: Place, server: Server, source: Source, browser: fn(&Path) -> Option<Browser>) -> Self {
         let session = place.sessions().info();
         let game = Game {
             id: PRODUCT.into(),
@@ -73,8 +81,20 @@ impl Engine {
             state: State::NotInstalled,
             size: SIZE,
             size_high_res: Some(SIZE_HIGH_RES),
+            protons: protons(&place),
+            proton: place.proton(PRODUCT),
         };
-        let snapshot = Snapshot { account: account(session), games: vec![game], locations: place.locations() };
+        let snapshot = Snapshot {
+            account: account(session),
+            games: vec![game],
+            locations: place.locations(),
+            browser: browser(&place.home).is_some(),
+            upgrade: match upgrade::ready(&place) {
+                _ if !upgrade::supported(&place) => Upgrade::Unsupported,
+                Some(version) => Upgrade::Ready { version },
+                None => Upgrade::Unknown,
+            },
+        };
         let inner = Inner {
             snapshot,
             session,
@@ -83,12 +103,15 @@ impl Engine {
             signing: None,
             missing: false,
             check: Instant::now(),
+            release: None,
+            check_upgrade: Instant::now(),
             closed: false,
             threads: Vec::new(),
         };
         let shared = Arc::new(Shared {
             place,
             server,
+            source,
             inner: Mutex::new(inner),
             closing: Condvar::new(),
             browser,
@@ -193,12 +216,29 @@ impl Backend for Engine {
                 *inner.state() = State::Launching;
                 self.0.spawn(&mut inner, Shared::play);
             }
+            // On failure the interface goes on showing the one in use.
+            Command::SetProton { game, proton } if game == PRODUCT => {
+                match self.0.place.remember_proton(PRODUCT, proton.as_deref()) {
+                    Ok(()) => inner.snapshot.games[0].proton = proton.clone(),
+                    Err(message) => eprintln!("afk: {message}"),
+                }
+            }
+            Command::CheckUpgrade if inner.can_check_upgrade() => {
+                inner.snapshot.upgrade = Upgrade::Checking;
+                self.0.check_upgrade(&mut inner, true);
+            }
+            Command::Upgrade => self.0.upgrade(&mut inner),
             _ => {}
         }
     }
 }
 
 impl Inner {
+    fn can_check_upgrade(&self) -> bool {
+        use Upgrade::{Available, Current, Failed, Unknown};
+        matches!(self.snapshot.upgrade, Unknown | Current | Available { .. } | Failed(_))
+    }
+
     /// There is only one game for now.
     fn state(&mut self) -> &mut State {
         &mut self.snapshot.games[0].state
@@ -311,7 +351,7 @@ impl Shared {
     fn play(&self) {
         let result = Steam::find(&self.place.home).ok_or("No encuentro Steam".to_owned()).and_then(|steam| {
             let game = executable(&self.place.game())?;
-            let played = play(&self.place, &steam, None, &game, &mut |step| {
+            let played = play(&self.place, &steam, self.place.proton(PRODUCT).as_deref(), &game, &mut |step| {
                 if matches!(step, Step::Opening(_)) {
                     *self.lock().state() = State::Running;
                 }
@@ -367,8 +407,57 @@ impl Shared {
         };
     }
 
+    /// Looks for a new version of AFK. Only one that was `asked` for says that
+    /// it failed. Its thread is not awaited at the end.
+    fn check_upgrade(self: &Arc<Self>, inner: &mut Inner, asked: bool) {
+        inner.check_upgrade = Instant::now() + CHECK_UPGRADE;
+        let shared = self.clone();
+        thread::spawn(move || {
+            let result = shared.source.newer();
+            let mut inner = shared.lock();
+            // The user may have asked, or begun the download, in the meantime.
+            if !asked && !inner.can_check_upgrade() {
+                return;
+            }
+            match result {
+                Ok(release) => {
+                    inner.snapshot.upgrade = match &release {
+                        Some(release) => Upgrade::Available { version: release.version.clone() },
+                        None => Upgrade::Current,
+                    };
+                    inner.release = release;
+                }
+                Err(message) => {
+                    inner.check_upgrade = Instant::now() + CHECK_AGAIN;
+                    if asked {
+                        inner.snapshot.upgrade = Upgrade::Failed(message);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Downloads the new version. Its thread is not awaited at the end either:
+    /// what is left halfway is never used.
+    fn upgrade(self: &Arc<Self>, inner: &mut Inner) {
+        let (Upgrade::Available { .. }, Some(release)) = (&inner.snapshot.upgrade, inner.release.clone()) else { return };
+        let (version, total) = (release.version.clone(), release.size.max(1));
+        let downloading = move |done| Upgrade::Downloading { version: version.clone(), done, total };
+        inner.snapshot.upgrade = downloading(0);
+        let shared = self.clone();
+        thread::spawn(move || {
+            let result = shared.source.fetch(&shared.place, &release, &mut |done| {
+                shared.lock().snapshot.upgrade = downloading(done);
+            });
+            shared.lock().snapshot.upgrade = match result {
+                Ok(()) => Upgrade::Ready { version: release.version },
+                Err(message) => Upgrade::Failed(message),
+            };
+        });
+    }
+
     /// Notices what changes outside: cards, a sign-in, a new version.
-    fn watch(&self) {
+    fn watch(self: &Arc<Self>) {
         let mut inner = self.lock();
         while !inner.closed {
             // Nothing to disturb the game for.
@@ -384,16 +473,23 @@ impl Shared {
         }
     }
 
-    fn look(&self) {
+    fn look(self: &Arc<Self>) {
         let (locations, session) = (self.place.locations(), self.place.sessions().info());
+        let protons = protons(&self.place);
+        let browser = (self.browser)(&self.place.home).is_some();
         let mut inner = self.lock();
         inner.snapshot.locations = locations;
+        inner.snapshot.browser = browser;
+        inner.snapshot.games[0].protons = protons;
         if session != inner.session && inner.signing.is_none() {
             inner.session = session;
             inner.snapshot.account = account(session);
         }
         if inner.missing && matches!(inner.state(), State::Failed { .. }) {
             self.settle(&mut inner);
+        }
+        if inner.can_check_upgrade() && Instant::now() >= inner.check_upgrade {
+            self.check_upgrade(&mut inner, false);
         }
         if *inner.state() != State::Ready || Instant::now() < inner.check {
             return;
@@ -407,6 +503,11 @@ impl Shared {
             *inner.state() = State::UpdateAvailable { version: release.version, download: 0 };
         }
     }
+}
+
+fn protons(place: &Place) -> Vec<String> {
+    let steam = Steam::find(&place.home);
+    steam.map_or_else(Vec::new, |steam| steam.protons().into_iter().map(|proton| proton.name).collect())
 }
 
 fn account(session: Option<Info>) -> Account {
@@ -451,7 +552,7 @@ mod tests {
         }
 
         fn engine(&self) -> Engine {
-            Engine::with(self.place(), self.site.server(), |_| None)
+            Engine::with(self.place(), self.site.server(), nowhere(), |_| None)
         }
 
         fn install(&self) -> Command {
@@ -482,6 +583,39 @@ mod tests {
                 "mkdir -p \"$STEAM_COMPAT_DATA_PATH/pfx\"\ntouch \"$STEAM_COMPAT_DATA_PATH/pfx/system.reg\"\n[ $1 = run ] && exit\n{body}"
             ));
         }
+    }
+
+    /// Nobody answers there.
+    fn nowhere() -> Source {
+        Source::local("http://127.0.0.1:9/")
+    }
+
+    #[test]
+    fn a_new_version_of_afk_is_found_and_left_ready() {
+        let folder = Folder::new();
+        let place = upgrade::tests::installed(&folder);
+        let source = upgrade::tests::publish(upgrade::tests::NEW, false);
+        let engine = Engine::with(place.clone(), Site::new().server(), source, |_| None);
+        let version = || upgrade::tests::NEW.to_owned();
+        // It is looked for without being asked, but not downloaded.
+        wait(&engine, |s| s.upgrade == Upgrade::Available { version: version() });
+        assert_eq!(upgrade::ready(&place), None);
+        engine.send(Command::Upgrade);
+        wait(&engine, |s| s.upgrade == Upgrade::Ready { version: version() });
+        assert_eq!(upgrade::ready(&place), Some(version()));
+        engine.close();
+    }
+
+    #[test]
+    fn only_a_check_that_was_asked_for_says_that_it_failed() {
+        let folder = Folder::new();
+        let place = upgrade::tests::installed(&folder);
+        let engine = Engine::with(place, Site::new().server(), nowhere(), |_| None);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(engine.snapshot().upgrade, Upgrade::Unknown);
+        engine.send(Command::CheckUpgrade);
+        wait(&engine, |s| matches!(s.upgrade, Upgrade::Failed(_)));
+        engine.close();
     }
 
     fn state(engine: &Engine) -> State {
@@ -649,6 +783,36 @@ mod tests {
     }
 
     #[test]
+    fn opens_with_the_chosen_proton_and_no_other() {
+        let stage = Stage::new();
+        stage.steam("sleep 0.1; exit 3");
+        sign_in(&stage.place());
+        let engine = installed(&stage);
+        assert_eq!(engine.snapshot().games[0].protons, ["Fake"]);
+        assert_eq!(engine.snapshot().games[0].proton, None);
+        let choose = |engine: &Engine, name: Option<&str>| {
+            engine.send(Command::SetProton { game: PRODUCT.into(), proton: name.map(Into::into) });
+        };
+        choose(&engine, Some("Gone"));
+        engine.close();
+
+        // It is remembered, and not replaced behind the user's back.
+        let engine = stage.engine();
+        assert_eq!(engine.snapshot().games[0].proton.as_deref(), Some("Gone"));
+        engine.send(Command::Play(PRODUCT.into()));
+        wait_state(&engine, |state| matches!(state, State::Failed { message, .. } if message.contains("«Gone»")));
+        assert_eq!(asked(stage.folder.path()), "");
+        for name in [Some("Fake"), None] {
+            choose(&engine, name);
+            assert_eq!(stage.place().proton(PRODUCT).as_deref(), name);
+            engine.send(Command::Play(PRODUCT.into()));
+            wait_state(&engine, |state| matches!(state, State::Failed { message, .. } if message.contains("nada más abrirse")));
+        }
+        assert_eq!(asked(stage.folder.path()), "store\nclear\nstore\nclear\n");
+        engine.close();
+    }
+
+    #[test]
     fn signs_in_through_the_browser() {
         let stage = Stage::new();
         // Without one, it says what to install.
@@ -659,7 +823,7 @@ mod tests {
 
         // The stand-in is left in the home folder, where the finder looks.
         let fake = browser(&stage.folder, &format!("http://localhost:0/?ST={SAMPLE}"));
-        let engine = Engine::with(stage.place(), stage.site.server(), |home| {
+        let engine = Engine::with(stage.place(), stage.site.server(), nowhere(), |home| {
             Some(Browser { program: home.join("browser"), flatpak: None })
         });
         assert!(fake.program.is_file());
@@ -674,7 +838,7 @@ mod tests {
         let stage = Stage::new();
         sign_in(&stage.place());
         browser(&stage.folder, "https://eu.battle.net/login");
-        let engine = Engine::with(stage.place(), stage.site.server(), |home| {
+        let engine = Engine::with(stage.place(), stage.site.server(), nowhere(), |home| {
             Some(Browser { program: home.join("browser"), flatpak: None })
         });
         engine.send(Command::SignIn(Region::Kr));

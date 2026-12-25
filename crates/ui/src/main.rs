@@ -9,6 +9,7 @@ mod format;
 mod input;
 mod nav;
 mod notices;
+mod pictures;
 mod prefs;
 mod screen;
 
@@ -17,15 +18,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use afk_api::{Account, Backend, Snapshot, State};
-use afk_launcher::{backend::Engine, place::Place};
+use afk_api::{Account, Backend, Command, Snapshot, State, Upgrade};
+use afk_launcher::{backend::Engine, place::Place, upgrade};
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
 use crate::background::Background;
-use crate::nav::{Effect, Input, Nav, Panel, Top};
+use crate::nav::{Effect, Input, Nav, Panel, Step, Top};
 
 slint::include_modules!();
 
@@ -38,8 +39,9 @@ afk-ui — interfaz de AFK
   --account CUENTA        signed-out, signing-in, signed-in, expired o failed
   --games N               de 1 a 6 juegos en la demostración
   --freeze                la demostración no avanza
-  --open PANEL            system, notices, options, install, account, sign-out,
-                          settings o about
+  --open PANTALLA         home, catalog, welcome, checks, connect, system,
+                          notices, options, install, account, sign-out,
+                          settings, upgrade o about
   --press up,down,...     pulsa botones al arrancar: up, down, left, right,
                           accept, back, menu y system
   --reduce-motion         sin animaciones
@@ -53,6 +55,7 @@ afk-ui — interfaz de AFK
   --fetch-catalog         descarga de Blizzard las imágenes de sus juegos y sale
   --catalog DIR           usa ese catálogo en vez del descargado
   --export-art CARPETA    dibuja las imágenes para la biblioteca de Steam y sale
+  --version               dice la versión y sale
 ";
 
 #[derive(Default)]
@@ -70,6 +73,7 @@ struct Args {
     export_art: Option<PathBuf>,
     fetch_catalog: bool,
     catalog: Option<PathBuf>,
+    version: bool,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -119,7 +123,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--screenshot" => a.screenshot = Some(value()?.into()),
             "--splash" => {
-                a.splash = Some(value()?.parse().map_err(|_| "--splash va en milisegundos")?);
+                a.splash = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--splash va en milisegundos")?,
+                );
             }
             "--export-art" => a.export_art = Some(value()?.into()),
             "--fetch-catalog" => a.fetch_catalog = true,
@@ -131,12 +139,20 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
                 a.size = Some(size.ok_or(format!("tamaño no válido: {v}"))?);
             }
+            "--version" => a.version = true,
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("opción desconocida: {other}")),
         }
     }
     Ok(a)
 }
+
+/// The splash stays on its last picture while there is something to load, but no
+/// longer than this: first for the network, then for anything.
+const NETWORK: Duration = Duration::from_secs(5);
+const ANYTHING: Duration = Duration::from_secs(10);
+/// A wait shorter than this is not worth a word.
+const UNNOTICED: Duration = Duration::from_millis(400);
 
 struct App {
     ui: slint::Weak<AppWindow>,
@@ -149,6 +165,14 @@ struct App {
     active: bool,
     /// No animations, whatever the preference, to take a picture.
     still: bool,
+    /// The catalogue's pictures, which may be on their way.
+    shelf: catalog::Shared,
+    /// Since when the splash waits.
+    waiting: Option<Instant>,
+    /// The user wants in: the network can go on without them.
+    hurried: bool,
+    /// AFK opens again after closing.
+    restart: bool,
     /// Nothing is written in the demo.
     keep_preferences: bool,
 }
@@ -160,7 +184,7 @@ fn outline(s: &Snapshot) -> impl PartialEq + '_ {
         .iter()
         .map(|g| (&g.id, std::mem::discriminant(&g.state)))
         .collect();
-    (games, &s.account)
+    (games, &s.account, std::mem::discriminant(&s.upgrade))
 }
 
 fn playing(s: &Snapshot) -> bool {
@@ -195,8 +219,15 @@ impl App {
         if self.snapshot.account == Account::SigningIn && next.account != Account::SigningIn {
             self.focused = true;
         }
+        let arrived = self.screen.collect();
         self.snapshot = next;
         self.nav.sync(&self.snapshot);
+        if self.nav.auto_upgrade
+            && matches!(self.snapshot.upgrade, Upgrade::Available { .. })
+            && !playing(&self.snapshot)
+        {
+            self.backend.send(Command::Upgrade);
+        }
 
         let active = !resting(self.focused, &self.snapshot);
         if active != self.active {
@@ -207,8 +238,27 @@ impl App {
         }
         // At rest only a change of state is drawn: not the progress of a
         // download, nor the passing minutes.
-        if turned || active {
+        if turned || active || arrived {
             self.show();
+        }
+    }
+
+    /// Ends the splash once what it hides is ready.
+    fn open_up(&mut self) {
+        let Some(ui) = self.ui.upgrade().filter(|ui| ui.get_splash_waiting()) else {
+            return;
+        };
+        let waited = self.waiting.get_or_insert_with(Instant::now).elapsed();
+        let (cards, progress) = {
+            let shelf = self.shelf.lock().unwrap();
+            (shelf.settled(), shelf.progress())
+        };
+        let network = cards || self.hurried || waited > NETWORK;
+        if network && self.screen.settled() || waited > ANYTHING {
+            ui.invoke_enter_splash();
+        } else if waited > UNNOTICED {
+            ui.set_splash_note("Preparando el catálogo…".into());
+            ui.set_splash_progress(progress);
         }
     }
 
@@ -219,10 +269,16 @@ impl App {
                 Effect::Quit => {
                     let _ = slint::quit_event_loop();
                 }
+                Effect::Restart => {
+                    self.restart = true;
+                    let _ = slint::quit_event_loop();
+                }
                 Effect::SavePreferences if self.keep_preferences => prefs::Preferences {
                     reduce_motion: self.nav.reduce_motion,
                     region: self.nav.region,
                     background: self.nav.background,
+                    welcomed: self.nav.welcomed,
+                    auto_upgrade: self.nav.auto_upgrade,
                 }
                 .save(),
                 Effect::SavePreferences => {}
@@ -263,6 +319,14 @@ fn input_named(name: &str) -> Option<Input> {
 fn open_panel(nav: &mut Nav, name: &str, s: &Snapshot) -> Result<(), String> {
     let game = s.games.first().map_or(String::new(), |g| g.id.clone());
     let panel = match name {
+        "home" => return Ok(()),
+        "catalog" => {
+            nav.open_catalog(s);
+            return Ok(());
+        }
+        "welcome" => Panel::Setup(Step::Welcome),
+        "checks" => Panel::Setup(Step::Checks),
+        "connect" => Panel::Setup(Step::Connect),
         "system" => Panel::System,
         "notices" => Panel::Notices,
         "options" => Panel::GameMenu(game),
@@ -270,6 +334,7 @@ fn open_panel(nav: &mut Nav, name: &str, s: &Snapshot) -> Result<(), String> {
         "account" => Panel::Account,
         "sign-out" => Panel::ConfirmSignOut,
         "settings" => Panel::Settings,
+        "upgrade" => Panel::Upgrade,
         "about" => Panel::About,
         _ => return Err(format!("panel desconocido: {name}")),
     };
@@ -278,7 +343,12 @@ fn open_panel(nav: &mut Nav, name: &str, s: &Snapshot) -> Result<(), String> {
     Ok(())
 }
 
-fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error::Error>> {
+/// Shows the window until it closes. `true` when AFK must open again.
+fn start(
+    args: Args,
+    backend: Arc<dyn Backend>,
+    shelf: catalog::Shared,
+) -> Result<bool, Box<dyn std::error::Error>> {
     let ui = AppWindow::new()?;
     let preferences = if args.demo {
         prefs::Preferences::default()
@@ -289,9 +359,13 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
     let mut nav = Nav::new(&snapshot);
     nav.region = preferences.region;
     nav.background = args.background.unwrap_or(preferences.background);
+    nav.welcomed = preferences.welcomed;
+    nav.auto_upgrade = preferences.auto_upgrade;
     nav.reduce_motion = preferences.reduce_motion || args.reduce_motion;
     if let Some(panel) = &args.open {
         open_panel(&mut nav, panel, &snapshot)?;
+    } else if nav.is_new(&snapshot) {
+        nav.setup(Step::Welcome, &snapshot);
     }
     // Art is already in place in the first frame, without fading in.
     let still = nav.reduce_motion || args.screenshot.is_some();
@@ -309,6 +383,10 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
         focused: true,
         active: true,
         still: args.screenshot.is_some(),
+        shelf,
+        waiting: None,
+        hurried: false,
+        restart: false,
         keep_preferences: !args.demo,
     }));
     app.borrow_mut().show();
@@ -327,6 +405,27 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
             app.run(effects);
         }
     });
+    ui.on_pick_tapped({
+        let app = app.clone();
+        move |row, column| {
+            let app = &mut *app.borrow_mut();
+            let effects = app
+                .nav
+                .tap_pick(row as usize, column as usize, &app.snapshot);
+            app.run(effects);
+        }
+    });
+    let hurry = {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                app.borrow_mut().hurried = true;
+                ui.invoke_skip_splash();
+            }
+        }
+    };
+    ui.on_splash_tapped(hurry.clone());
     ui.on_row_tapped({
         let app = app.clone();
         move |index| {
@@ -353,8 +452,8 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
         let weak = ui.as_weak();
         move |name: slint::SharedString| {
             // During the splash a button only hurries it.
-            if let Some(ui) = weak.upgrade().filter(|ui| ui.get_splash_playing()) {
-                ui.invoke_skip_splash();
+            if weak.upgrade().is_some_and(|ui| ui.get_splash_playing()) {
+                hurry();
                 return;
             }
             if let Some(input) = input_named(&name) {
@@ -374,6 +473,13 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
         let (width, height) = args.size.unwrap_or((1280, 800));
         ui.window()
             .set_size(slint::PhysicalSize::new(width, height));
+        // The size decides which background it takes.
+        {
+            let app = &mut *app.borrow_mut();
+            app.show();
+            app.screen.finish();
+            app.show();
+        }
         // Time for the window to take its size and draw.
         timer.start(
             slint::TimerMode::SingleShot,
@@ -444,18 +550,20 @@ fn start(args: Args, backend: Arc<dyn Backend>) -> Result<(), Box<dyn std::error
                     skipped = 0;
                     app.refresh();
                 }
+                app.open_up();
             },
         );
     }
 
     ui.run()?;
-    Ok(())
+    let restart = app.borrow().restart;
+    Ok(restart)
 }
 
 /// Plays the splash from the first frame on screen: the time spent opening the
 /// window and loading its images would otherwise eat its beginning.
 fn play_splash(ui: &AppWindow) {
-    ui.set_splash_at(0.0);
+    ui.invoke_prepare_splash();
     let weak = ui.as_weak();
     let mut waiting = true;
     let notified = ui.window().set_rendering_notifier(move |state, _| {
@@ -486,7 +594,20 @@ fn save_snapshot(ui: &AppWindow, path: &std::path::Path) -> Result<(), Box<dyn s
     Ok(())
 }
 
+/// Becomes the program at `path`, with the same options. Steam goes on seeing
+/// the same process. Returns only if it cannot.
+fn reopen(path: &std::path::Path) -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let error = std::process::Command::new(path)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    eprintln!("afk-ui: no puedo volver a abrir AFK: {error}");
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
+    // Asked now: once replaced by a new version, the answer would be another.
+    let program = std::env::current_exe();
     let args = match parse(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(message) => {
@@ -494,6 +615,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.version {
+        println!("afk-ui {}", upgrade::VERSION);
+        return ExitCode::SUCCESS;
+    }
     if let Some(folder) = &args.export_art {
         return match art::export(folder) {
             Ok(()) => ExitCode::SUCCESS,
@@ -508,11 +633,15 @@ fn main() -> ExitCode {
     if args.fetch_catalog {
         let fetched = catalogue
             .ok_or_else(|| "no sé dónde guardar el catálogo".to_string())
-            .and_then(|to| catalog::fetch(&to).map(|n| (n, to)));
+            .and_then(|to| catalog::fetch(&to, &Default::default()).map(|whole| (whole, to)));
         return match fetched {
-            Ok((n, to)) => {
-                println!("{n} juegos en {}", to.display());
+            Ok((true, to)) => {
+                println!("Catálogo completo en {}", to.display());
                 ExitCode::SUCCESS
+            }
+            Ok((false, _)) => {
+                eprintln!("afk-ui: faltan imágenes. Repítelo para descargar solo esas");
+                ExitCode::FAILURE
             }
             Err(e) => {
                 eprintln!("afk-ui: {e}");
@@ -530,7 +659,16 @@ fn main() -> ExitCode {
         Arc::new(demo::Demo::new(args.options.clone()))
     } else {
         match Place::find() {
-            Ok(place) => engine.insert(Arc::new(Engine::new(place))).clone(),
+            Ok(place) => {
+                if args.screenshot.is_none() {
+                    match (upgrade::apply(&place), &program) {
+                        (Ok(true), Ok(program)) => return reopen(program),
+                        (Err(e), _) => eprintln!("afk-ui: {e}"),
+                        _ => {}
+                    }
+                }
+                engine.insert(Arc::new(Engine::new(place))).clone()
+            }
             Err(e) => {
                 eprintln!("afk-ui: {e}");
                 return ExitCode::FAILURE;
@@ -544,15 +682,17 @@ fn main() -> ExitCode {
     if let Some(folder) = shown.filter(|_| args.screenshot.is_none()) {
         catalogued.fill(folder, catalog::fetch);
     }
+    let shelf = catalogued.shelf();
     let backend: Arc<dyn Backend> = Arc::new(catalogued);
 
-    let result = start(args, backend);
+    let result = start(args, backend, shelf);
     if let Some(engine) = engine {
         engine.close();
     }
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
+    match (result, program) {
+        (Ok(true), Ok(program)) => reopen(&program),
+        (Ok(_), _) => ExitCode::SUCCESS,
+        (Err(e), _) => {
             eprintln!("afk-ui: {e}");
             ExitCode::FAILURE
         }

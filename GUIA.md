@@ -28,12 +28,14 @@ En Modo Escritorio, abre Konsole en la carpeta del paquete.
    ./install-steamdeck.sh
    ```
 
-2. Abre AFK, en Modo Juego o en Modo Escritorio, pulsa Ver (⧉) y elige «Cuenta» >
-   «Iniciar sesión en Battle.net». Se abre la página oficial en Chromium (el
+2. Abre AFK, en Modo Juego o en Modo Escritorio, y sigue los primeros pasos.
+   Comprueban que no falte nada y piden iniciar sesión; también puedes hacerlo
+   después, con Ver (⧉) > «Cuenta». Se abre la página oficial en Chromium (el
    instalador lo añade si falta). Toca cada campo y escribe con el teclado de
    Steam (Steam + X). La ventana se cierra sola al terminar.
 
-3. Instala el juego y juega. Puedes cerrar AFK a media descarga: queda en
+3. Elige WoW: Forever en el catálogo, instálalo y juega. Para volver al catálogo,
+   usa la tarjeta «+». Puedes cerrar AFK a media descarga: queda en
    pausa.
 
 ## Por terminal
@@ -83,7 +85,17 @@ Sirve para medir cuánto dura la sesión.
 6. En Modo Juego, abre el juego desde AFK y comprueba que se ve, que responde
    al mando y que el mando vuelve a AFK al cerrarlo.
 
-## Actualizar y reparar
+## Actualizar AFK
+
+AFK busca versiones nuevas al abrirse y cada seis horas. Las descarga sola y las
+usa la próxima vez que se abre. En el menú de AFK (Ver, ⧉) > «Actualizaciones de
+AFK» puedes buscarlas cuando quieras, reiniciar para usarlas ya o desactivar la
+descarga automática.
+
+Solo se actualiza la copia instalada con `install-steamdeck.sh`. Si la tuya es
+anterior a esta función, instala una vez el paquete nuevo a mano.
+
+## Actualizar y reparar el juego
 
 ```bash
 ./afk update
@@ -106,6 +118,8 @@ carpeta que elijas. Lo demás está en `~/.local/share/faro`:
 |---|---|
 | Sesión | Llavero del sistema. Si no responde, `session/ticket`, legible solo por tu usuario pero **sin cifrar** |
 | Carpeta de Windows | `proton/` |
+| Proton elegido | `proton.wowf`; vacío o ausente si es automático |
+| Versión nueva de AFK | `upgrade/`, hasta que se abre de nuevo |
 | Medidas | `launches.tsv`: horas y respuestas, sin datos de tu cuenta |
 
 AFK nunca ve tu contraseña. El ticket no aparece en argumentos ni registros,

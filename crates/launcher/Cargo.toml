@@ -12,8 +12,12 @@ name = "afk_launcher"
 afk-api = { path = "../api" }
 afk-engine = { path = "../engine" }
 afk-ticket = { path = "../ticket" }
-# Only to ask the sign-in browser, on this machine, where it is.
-ureq = { version = "3", default-features = false }
+flate2 = "1"
+# Already in use by rustls.
+ring = "0.17"
+serde_json = "1"
+tar = { version = "0.4", default-features = false }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 afk-engine = { path = "../engine", features = ["testing"] }

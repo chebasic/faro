@@ -59,15 +59,28 @@ impl Place {
     }
 
     pub fn remember_game(&self, folder: &Path) -> Result<(), String> {
+        self.keep("game", folder.as_os_str().as_bytes())
+    }
+
+    fn keep(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         private_folder(&self.data)?;
-        let (path, new) = (self.data.join("game"), self.data.join("game.new"));
-        fs::write(&new, folder.as_os_str().as_bytes())
+        let (path, new) = (self.data.join(name), self.data.join(format!("{name}.new")));
+        fs::write(&new, bytes)
             .and_then(|()| fs::rename(&new, &path))
             .map_err(|error| format!("No puedo guardar {}: {error}", path.display()))
     }
 
     pub fn forget_game(&self) {
         let _ = fs::remove_file(self.data.join("game"));
+    }
+
+    /// The Proton picked for a game, by name. `None` when it is automatic.
+    pub fn proton(&self, game: &str) -> Option<String> {
+        fs::read_to_string(self.data.join(format!("proton.{game}"))).ok().filter(|name| !name.is_empty())
+    }
+
+    pub fn remember_proton(&self, game: &str, proton: Option<&str>) -> Result<(), String> {
+        self.keep(&format!("proton.{game}"), proton.unwrap_or_default().as_bytes())
     }
 
     /// The internal drive and the cards and drives that are in now.

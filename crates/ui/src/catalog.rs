@@ -1,32 +1,68 @@
-//! The rest of Battle.net's games, shown on the shelf with the pictures of
-//! Blizzard's own catalogue. Those belong to Blizzard and are never part of
+//! The rest of Battle.net's games, shown in the catalogue with the pictures of
+//! Blizzard's own. Those belong to Blizzard and are never part of
 //! AFK: they are downloaded into the user's data folder.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use afk_api::{Artwork, Backend, Command, Game, Snapshot, State};
 use image::{imageops, DynamicImage, RgbaImage};
 
 /// Folder of each game, its name, and its product and version in Blizzard's
-/// catalogue, in the order of the shelf.
+/// catalogue, in the order to show them.
 const GAMES: &[(&str, &str, &str, Option<&str>)] = &[
-    ("world-of-warcraft", "World of Warcraft", "WoW", Some("retail")),
-    ("world-of-warcraft-mists-of-pandaria-classic", "World of Warcraft: Mists of Pandaria Classic", "WoW", Some("wow_classic")),
+    (
+        "world-of-warcraft",
+        "World of Warcraft",
+        "WoW",
+        Some("retail"),
+    ),
+    (
+        "world-of-warcraft-mists-of-pandaria-classic",
+        "World of Warcraft: Mists of Pandaria Classic",
+        "WoW",
+        Some("wow_classic"),
+    ),
     ("diablo-iv", "Diablo IV", "Fen", None),
     ("overwatch", "Overwatch", "Pro", None),
     ("hearthstone", "Hearthstone", "WTCG", None),
     ("diablo-immortal", "Diablo Immortal", "ANBS", None),
-    ("diablo-ii-resurrected", "Diablo II: Resurrected", "OSI", None),
+    (
+        "diablo-ii-resurrected",
+        "Diablo II: Resurrected",
+        "OSI",
+        None,
+    ),
     ("diablo-iii", "Diablo III", "D3", None),
-    ("warcraft-iii-reforged", "Warcraft III: Reforged", "W3", None),
-    ("warcraft-ii-remastered", "Warcraft II: Remastered", "W2R", None),
-    ("warcraft-i-remastered", "Warcraft I: Remastered", "W1R", None),
+    (
+        "warcraft-iii-reforged",
+        "Warcraft III: Reforged",
+        "W3",
+        None,
+    ),
+    (
+        "warcraft-ii-remastered",
+        "Warcraft II: Remastered",
+        "W2R",
+        None,
+    ),
+    (
+        "warcraft-i-remastered",
+        "Warcraft I: Remastered",
+        "W1R",
+        None,
+    ),
     ("starcraft-remastered", "StarCraft: Remastered", "S1", None),
     ("starcraft-ii", "StarCraft II", "S2", None),
     ("heroes-of-the-storm", "Heroes of the Storm", "Hero", None),
     ("warcraft-rumble", "Warcraft Rumble", "GRY", None),
-    ("blizzard-arcade-collection", "Blizzard Arcade Collection", "RTRO", None),
+    (
+        "blizzard-arcade-collection",
+        "Blizzard Arcade Collection",
+        "RTRO",
+        None,
+    ),
     ("warcraft", "Warcraft", "W1", None),
     ("warcraft-ii", "Warcraft II", "W2", None),
     ("diablo", "Diablo", "D1", None),
@@ -47,60 +83,129 @@ pub fn folder() -> Option<PathBuf> {
     Some(crate::prefs::data()?.join("faro/catalog"))
 }
 
-/// The games that have at least a card in `folder`.
-pub fn load(folder: &Path) -> Vec<Game> {
-    let file = |id: &str, name: &str| Some(folder.join(id).join(name)).filter(|f| f.is_file());
+/// The pictures of a game that are in `folder`.
+fn artwork(folder: &Path, id: &str) -> Artwork {
+    let file = |name: &str| Some(folder.join(id).join(name)).filter(|f| f.is_file());
+    Artwork {
+        hero: file("hero.jpg"),
+        tile: file("card.jpg"),
+        logo: file("logo.png"),
+    }
+}
+
+/// Every game of the catalogue, with the pictures there are so far.
+fn load(folder: &Path) -> Vec<Game> {
     GAMES
         .iter()
-        .filter_map(|&(id, title, ..)| {
-            let tile = file(id, "card.jpg")?;
-            Some(Game {
-                id: id.into(),
-                title: title.into(),
-                description: String::new(),
-                artwork: Artwork {
-                    hero: file(id, "hero.jpg"),
-                    tile: Some(tile),
-                    logo: file(id, "logo.png"),
-                },
-                installed_version: None,
-                state: State::Unavailable,
-                size: 0,
-                size_high_res: None,
-            })
+        .map(|&(id, title, ..)| Game {
+            id: id.into(),
+            title: title.into(),
+            description: String::new(),
+            artwork: artwork(folder, id),
+            installed_version: None,
+            state: State::Unavailable,
+            size: 0,
+            size_high_res: None,
+            protons: Vec::new(),
+            proton: None,
         })
         .collect()
 }
+
+/// What is known of the catalogue, shared with the download.
+#[derive(Default)]
+pub struct Shelf {
+    games: Vec<Game>,
+    /// The pictures of the engine's own games, by the engine's id.
+    own: Vec<(&'static str, Artwork)>,
+    /// Cards still to come, and the most there have been. `None` until known.
+    cards: Option<(usize, usize)>,
+    /// Nothing is being downloaded.
+    idle: bool,
+}
+
+impl Shelf {
+    /// Looks again at what is in `folder`.
+    fn read(&mut self, folder: &Path) {
+        self.games = load(folder);
+        self.own = OWN
+            .iter()
+            .map(|own| (own.1, artwork(folder, own.0)))
+            .collect();
+    }
+
+    fn left(&mut self, left: usize) {
+        let most = self.cards.map_or(left, |(_, most)| most.max(left));
+        self.cards = Some((left, most));
+    }
+
+    /// Every card that could come has come.
+    pub fn settled(&self) -> bool {
+        self.idle || self.cards.is_some_and(|(left, _)| left == 0)
+    }
+
+    /// How much of the cards has arrived, from 0 to 1.
+    pub fn progress(&self) -> f32 {
+        match self.cards {
+            Some((left, most)) if most > 0 => (most - left) as f32 / most as f32,
+            _ => 0.0,
+        }
+    }
+}
+
+pub type Shared = Arc<Mutex<Shelf>>;
 
 /// An engine with the catalogue after its own games. The engine ignores what it
 /// is told about games it does not know.
 pub struct Catalogued {
     engine: Arc<dyn Backend>,
-    games: Arc<Mutex<Vec<Game>>>,
-    folder: Option<PathBuf>,
+    shelf: Shared,
 }
+
+/// How often a download that did not end well is tried again, and how soon.
+const ATTEMPTS: usize = 20;
+const PAUSE: Duration = Duration::from_secs(30);
 
 impl Catalogued {
     pub fn new(engine: Arc<dyn Backend>, folder: Option<&Path>) -> Self {
-        let games = folder.map_or_else(Vec::new, load);
+        let mut shelf = Shelf {
+            idle: true,
+            ..Shelf::default()
+        };
+        if let Some(folder) = folder {
+            shelf.read(folder);
+        }
         Self {
             engine,
-            games: Arc::new(Mutex::new(games)),
-            folder: folder.map(Path::to_owned),
+            shelf: Arc::new(Mutex::new(shelf)),
         }
     }
 
-    /// Gets the pictures in the background when `folder` has never been
-    /// filled. The games join the shelf when they are all there; without a
-    /// connection it is tried again the next time.
-    pub fn fill(&self, folder: PathBuf, fetch: fn(&Path) -> Result<usize, String>) {
+    pub fn shelf(&self) -> Shared {
+        self.shelf.clone()
+    }
+
+    /// Gets in the background the pictures that `folder` lacks. Each game shows
+    /// its own as soon as they arrive.
+    pub fn fill(&self, folder: PathBuf, fetch: fn(&Path, &Shared) -> Result<bool, String>) {
         if std::fs::read_to_string(folder.join(MARK)).is_ok_and(|mark| mark == stamp()) {
             return;
         }
-        let games = self.games.clone();
-        std::thread::spawn(move || match fetch(&folder) {
-            Ok(_) => *games.lock().unwrap() = load(&folder),
-            Err(error) => eprintln!("afk-ui: no se han podido descargar las imágenes: {error}"),
+        let shelf = self.shelf.clone();
+        shelf.lock().unwrap().idle = false;
+        std::thread::spawn(move || {
+            for _ in 0..ATTEMPTS {
+                let result = fetch(&folder, &shelf);
+                shelf.lock().unwrap().idle = true;
+                match result {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(error) => {
+                        eprintln!("afk-ui: no se han podido descargar las imágenes: {error}")
+                    }
+                }
+                std::thread::sleep(PAUSE);
+            }
         });
     }
 }
@@ -108,14 +213,13 @@ impl Catalogued {
 impl Backend for Catalogued {
     fn snapshot(&self) -> Snapshot {
         let mut snapshot = self.engine.snapshot();
-        if let Some(folder) = &self.folder {
-            for game in &mut snapshot.games {
-                dress(game, folder);
+        let shelf = self.shelf.lock().unwrap();
+        for game in &mut snapshot.games {
+            if let Some((_, own)) = shelf.own.iter().find(|own| own.0 == game.id) {
+                dress(&mut game.artwork, own);
             }
         }
-        snapshot
-            .games
-            .extend(self.games.lock().unwrap().iter().cloned());
+        snapshot.games.extend(shelf.games.iter().cloned());
         snapshot
     }
 
@@ -125,14 +229,16 @@ impl Backend for Catalogued {
 }
 
 /// Gives one of the engine's games the pictures it lacks.
-fn dress(game: &mut Game, folder: &Path) {
-    let Some((own, ..)) = OWN.iter().find(|own| own.1 == game.id) else {
-        return;
-    };
-    let file = |name: &str| Some(folder.join(own).join(name)).filter(|f| f.is_file());
-    game.artwork.hero = game.artwork.hero.take().or_else(|| file("hero.jpg"));
-    game.artwork.logo = game.artwork.logo.take().or_else(|| file("logo.png"));
-    game.artwork.tile = game.artwork.tile.take().or_else(|| file("card.jpg"));
+fn dress(artwork: &mut Artwork, own: &Artwork) {
+    for (picture, own) in [
+        (&mut artwork.hero, &own.hero),
+        (&mut artwork.logo, &own.logo),
+        (&mut artwork.tile, &own.tile),
+    ] {
+        if picture.is_none() {
+            picture.clone_from(own);
+        }
+    }
 }
 
 /// Left in the folder after a whole download. It names the games asked for, so
@@ -147,69 +253,107 @@ fn stamp() -> String {
         .collect()
 }
 
-/// Downloads the pictures from Blizzard and cuts them into `to`. Returns how
-/// many games it got.
-pub fn fetch(to: &Path) -> Result<usize, String> {
-    let originals = to.with_extension("originals");
-    let wanted: Vec<afk_engine::Wanted> = GAMES
+fn is_own(folder: &str) -> bool {
+    OWN.iter().any(|own| own.0 == folder)
+}
+
+/// Downloads from Blizzard the pictures that `to` lacks, cut to the sizes the
+/// interface draws. Returns whether they are all there.
+pub fn fetch(to: &Path, shelf: &Shared) -> Result<bool, String> {
+    let own = OWN
         .iter()
-        .map(|&(folder, _, product, version)| afk_engine::Wanted {
+        .map(|&(folder, _, product, version)| (folder, product, Some(version)));
+    let rest = GAMES
+        .iter()
+        .map(|&(folder, _, product, version)| (folder, product, version));
+    let wanted: Vec<afk_engine::Wanted> = own
+        .chain(rest)
+        .map(|(folder, product, version)| afk_engine::Wanted {
             folder,
             product,
             version,
         })
-        .chain(
-            OWN.iter()
-                .map(|&(folder, _, product, version)| afk_engine::Wanted {
-                    folder,
-                    product,
-                    version: Some(version),
-                }),
-        )
         .collect();
-    afk_engine::fetch_artwork(&Default::default(), "eu", &wanted, &originals).map_err(
-        |error| match error {
-            afk_engine::Error::Failed(message) => message,
-            afk_engine::Error::Paused => "descarga interrumpida".into(),
-        },
-    )?;
-    let found = cut(&originals, to)?;
-    std::fs::write(to.join(MARK), stamp()).map_err(|e| format!("{}: {e}", to.display()))?;
-    // Only the cut pictures are ever read.
-    let _ = std::fs::remove_dir_all(&originals);
-    Ok(found)
+    let (folder, kept) = (to.to_owned(), shelf.clone());
+    let keep = move |picture: afk_engine::Picture| {
+        cut(&picture, &folder.join(picture.folder))?;
+        let mut shelf = kept.lock().unwrap();
+        if is_own(picture.folder) {
+            // One at a time, by the lock: it takes two of the pictures.
+            own_card(&folder.join(picture.folder))?;
+        }
+        shelf.read(&folder);
+        Ok(())
+    };
+    let whole = afk_engine::fetch_artwork(
+        &Default::default(),
+        "eu",
+        &wanted,
+        |folder, name| urgency(to, folder, name),
+        keep,
+        |left| shelf.lock().unwrap().left(left),
+    )
+    .map_err(|error| match error {
+        afk_engine::Error::Failed(message) => message,
+        afk_engine::Error::Paused => "descarga interrumpida".into(),
+    })?;
+    if whole {
+        std::fs::create_dir_all(to)
+            .and_then(|()| std::fs::write(to.join(MARK), stamp()))
+            .map_err(|e| format!("{}: {e}", to.display()))?;
+        // Left by versions that kept them.
+        let _ = std::fs::remove_dir_all(to.with_extension("originals"));
+    }
+    Ok(whole)
 }
 
-/// Cuts the pictures in `from` (a folder per game with `cover`, `logo` and
-/// `hero`) to the sizes the interface draws, into `to`.
-fn cut(from: &Path, to: &Path) -> Result<usize, String> {
-    for &(id, ..) in OWN {
-        cut_backdrop(&from.join(id), &to.join(id))?;
-        own_card(&to.join(id))?;
-    }
-    let mut found = 0;
-    for &(id, ..) in GAMES {
-        let source = from.join(id);
-        let Some(cover) = open(&source, "cover")? else {
-            continue;
-        };
-        let target = to.join(id);
-        cut_backdrop(&source, &target)?;
+/// The cards go first, then the logos, and the large backgrounds at the end.
+/// What is already in `to` is left out.
+fn urgency(to: &Path, folder: &str, name: &str) -> Option<u8> {
+    let (file, urgency) = match name {
+        // The engine's own games make their card of the other two.
+        "cover" if is_own(folder) => return None,
+        "cover" => ("card.jpg", 0),
+        "logo" => ("logo.png", 1),
+        _ => ("hero.jpg", 2),
+    };
+    let missing = !to.join(folder).join(file).is_file();
+    missing.then_some(if is_own(folder) { 0 } else { urgency })
+}
+
+/// Cuts one of Blizzard's pictures to the size the interface draws.
+fn cut(picture: &afk_engine::Picture, target: &Path) -> Result<(), String> {
+    // Checked against their hash when they arrived.
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&picture.data))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    reader.no_limits();
+    let image = reader.decode().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(target).map_err(|e| format!("{}: {e}", target.display()))?;
+    match picture.name {
         // Blizzard's covers already carry the logo.
-        let card = cover.resize_to_fill(CARD.0, CARD.1, imageops::FilterType::Lanczos3);
-        save(&card.to_rgb8().into(), &target.join("card.jpg"))?;
-        found += 1;
-    }
-    match found {
-        0 => Err("Blizzard no ha enviado ninguna imagen".into()),
-        _ => Ok(found),
+        "cover" => {
+            let card = image.resize_to_fill(CARD.0, CARD.1, imageops::FilterType::Lanczos3);
+            save(&card.to_rgb8().into(), &target.join("card.jpg"))
+        }
+        "logo" => {
+            let logo = fit(&trim(&image.to_rgba8()), LOGO);
+            save(&logo.into(), &target.join("logo.png"))
+        }
+        _ => {
+            let hero = image.resize_to_fill(HERO.0, HERO.1, imageops::FilterType::Triangle);
+            save(&hero.to_rgb8().into(), &target.join("hero.jpg"))
+        }
     }
 }
 
 /// The catalogue has no cover for these: one is made of the brightest corner of
 /// the background, with the logo at its foot.
 fn own_card(folder: &Path) -> Result<(), String> {
-    let (Some(hero), Some(logo)) = (open(folder, "hero")?, open(folder, "logo")?) else {
+    let (Some(hero), Some(logo)) = (
+        open(&folder.join("hero.jpg"))?,
+        open(&folder.join("logo.png"))?,
+    ) else {
         return Ok(());
     };
     let height = hero.height() * 3 / 4;
@@ -228,44 +372,25 @@ fn own_card(folder: &Path) -> Result<(), String> {
     )
 }
 
-/// The logo and the background of one game.
-fn cut_backdrop(source: &Path, target: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(target).map_err(|e| format!("{}: {e}", target.display()))?;
-    if let Some(logo) = open(source, "logo")? {
-        let logo = fit(&trim(&logo.to_rgba8()), LOGO);
-        save(&logo.into(), &target.join("logo.png"))?;
-    }
-    if let Some(hero) = open(source, "hero")? {
-        let hero = hero.resize_to_fill(HERO.0, HERO.1, imageops::FilterType::Triangle);
-        save(&hero.to_rgb8().into(), &target.join("hero.jpg"))?;
-    }
-    Ok(())
-}
-
-/// The picture called `name` in `folder`, whatever its format.
-fn open(folder: &Path, name: &str) -> Result<Option<DynamicImage>, String> {
-    let Some(file) = ["jpg", "png", "webp"]
-        .iter()
-        .map(|ext| folder.join(format!("{name}.{ext}")))
-        .find(|f| f.is_file())
-    else {
+/// A picture already cut, if it is there.
+fn open(file: &Path) -> Result<Option<DynamicImage>, String> {
+    if !file.is_file() {
         return Ok(None);
-    };
-    // Checked against their hash when they arrived.
-    let mut reader = image::ImageReader::open(&file)
-        .and_then(image::ImageReader::with_guessed_format)
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    reader.no_limits();
-    reader
-        .decode()
+    }
+    image::open(file)
         .map(Some)
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// Whole or not at all: a file that exists is taken as good.
 fn save(image: &DynamicImage, file: &Path) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    let format = image::ImageFormat::from_path(file).map_err(|e| failed(&e))?;
+    let new = file.with_extension("new");
     image
-        .save(file)
-        .map_err(|e| format!("{}: {e}", file.display()))
+        .save_with_format(&new, format)
+        .map_err(|e| failed(&e))?;
+    std::fs::rename(&new, file).map_err(|e| failed(&e))
 }
 
 /// Without the empty margins around it.
@@ -306,62 +431,102 @@ mod tests {
 
     impl Backend for Nothing {
         fn snapshot(&self) -> Snapshot {
-            Snapshot { account: afk_api::Account::SignedOut, games: Vec::new(), locations: Vec::new(), }
+            Snapshot {
+                account: afk_api::Account::SignedOut,
+                games: Vec::new(),
+                locations: Vec::new(),
+                browser: false,
+                upgrade: afk_api::Upgrade::Unknown,
+            }
         }
         fn send(&self, _: Command) {}
     }
 
     /// Stands in for the download.
-    fn one_game(to: &Path) -> Result<usize, String> {
+    fn one_game(to: &Path, shelf: &Shared) -> Result<bool, String> {
         std::fs::create_dir_all(to.join("diablo")).unwrap();
         std::fs::write(to.join("diablo/card.jpg"), "").unwrap();
         std::fs::write(to.join(MARK), stamp()).unwrap();
-        Ok(1)
+        shelf.lock().unwrap().read(to);
+        Ok(true)
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("afk-{name}-{}", std::process::id()))
     }
 
     #[test]
-    fn games_join_the_shelf_once_downloaded() {
-        let folder = std::env::temp_dir().join(format!("afk-fill-{}", std::process::id()));
+    fn games_show_their_card_once_downloaded() {
+        let folder = folder("fill");
         let backend = Catalogued::new(Arc::new(Nothing), Some(&folder));
-        assert!(backend.snapshot().games.is_empty());
+        let cards = || {
+            let games = backend.snapshot().games;
+            assert_eq!(games.len(), GAMES.len());
+            games.iter().filter(|g| g.artwork.tile.is_some()).count()
+        };
+        assert_eq!(cards(), 0);
         backend.fill(folder.clone(), one_game);
         for _ in 0..500 {
-            if !backend.snapshot().games.is_empty() {
+            if backend.shelf().lock().unwrap().settled() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(backend.snapshot().games.len(), 1);
+        assert_eq!(cards(), 1);
         // A full folder is left alone.
-        backend.fill(folder.clone(), |_| panic!("downloaded twice"));
+        backend.fill(folder.clone(), |_, _| panic!("downloaded twice"));
+        assert!(backend.shelf().lock().unwrap().settled());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
-    fn what_is_cut_is_loaded() {
-        let root = std::env::temp_dir().join(format!("afk-catalog-{}", std::process::id()));
-        let (from, to) = (root.join("from"), root.join("to"));
-        let source = from.join("diablo");
-        std::fs::create_dir_all(&source).unwrap();
-        RgbaImage::from_pixel(600, 800, Rgba([90, 20, 20, 255]))
-            .save(source.join("cover.png"))
-            .unwrap();
+    fn progress_counts_the_cards_that_arrive() {
+        let mut shelf = Shelf::default();
+        assert_eq!((shelf.settled(), shelf.progress()), (false, 0.0));
+        shelf.left(4);
+        shelf.left(1);
+        assert_eq!((shelf.settled(), shelf.progress()), (false, 0.75));
+        shelf.left(0);
+        assert!(shelf.settled());
+    }
+
+    #[test]
+    fn what_is_cut_is_not_asked_for_again() {
+        let to = folder("catalog");
+        let png = |image: RgbaImage| {
+            let mut data = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut data, image::ImageFormat::Png).unwrap();
+            data.into_inner()
+        };
         let mut logo = RgbaImage::new(600, 800);
         for x in 100..500 {
             for y in 350..450 {
                 logo.put_pixel(x, y, Rgba([255, 255, 255, 255]));
             }
         }
-        logo.save(source.join("logo.png")).unwrap();
+        let wide = RgbaImage::from_pixel(640, 400, Rgba([90, 20, 20, 255]));
+        for (folder, name, image) in [
+            ("diablo", "cover", &wide),
+            ("wow-forever", "logo", &logo),
+            ("wow-forever", "hero", &wide),
+        ] {
+            assert_eq!(urgency(&to, folder, name), Some(0));
+            let data = png(image.clone());
+            cut(
+                &afk_engine::Picture { folder, name, data },
+                &to.join(folder),
+            )
+            .unwrap();
+            own_card(&to.join(folder)).unwrap();
+            assert_eq!(urgency(&to, folder, name), None);
+        }
+        assert_eq!(urgency(&to, "wow-forever", "cover"), None);
+        assert_eq!(urgency(&to, "diablo", "hero"), Some(2));
 
-        assert_eq!(cut(&from, &to), Ok(1));
-        let games = load(&to);
-        assert_eq!(games.len(), 1);
-        assert_eq!(games[0].state, State::Unavailable);
-        assert!(games[0].artwork.hero.is_none());
-        let logo = image::open(games[0].artwork.logo.as_ref().unwrap()).unwrap();
-        assert_eq!((logo.width(), logo.height()), (880, 220));
-        assert!(cut(&root.join("nothing"), &to).is_err());
-        std::fs::remove_dir_all(root).unwrap();
+        let own = artwork(&to, "wow-forever");
+        let size = |file: Option<PathBuf>| image::image_dimensions(file.unwrap()).unwrap();
+        assert_eq!((size(own.logo), size(own.tile)), ((880, 220), CARD));
+        assert_eq!(size(artwork(&to, "diablo").tile), CARD);
+        std::fs::remove_dir_all(to).unwrap();
     }
 }

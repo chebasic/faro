@@ -7,11 +7,15 @@ use std::time::Instant;
 
 use afk_api::{
     Account, Artwork, Backend, Command, Game, Location, Phase, Progress, Region, Snapshot, State,
+    Upgrade,
 };
 
 const SIZE: u64 = 50_600_000_000;
 const SIZE_HIGH_RES: u64 = 90_300_000_000;
 const VERSION: &str = "1.60.1";
+/// A made-up version of AFK, and what it takes.
+const NEW_AFK: &str = "9.0.0";
+const AFK_SIZE: u64 = 20_000_000;
 
 /// Shown as download speed. Time runs faster than the numbers say.
 const SPEED: u64 = 42_500_000;
@@ -123,6 +127,10 @@ fn game(id: &str, title: &str, description: &str, state: State) -> Game {
         state,
         size: SIZE,
         size_high_res: Some(SIZE_HIGH_RES),
+        protons: ["Proton - Experimental", "Proton 10.0", "GE-Proton10-1"]
+            .map(Into::into)
+            .into(),
+        proton: None,
     }
 }
 
@@ -202,6 +210,8 @@ impl Demo {
                         location("Interna", "/home/deck/Games", 212_400_000_000),
                         location("microSD", "/run/media/deck/SD/Games", 61_000_000_000),
                     ],
+                    browser: true,
+                    upgrade: Upgrade::Unknown,
                 },
                 elapsed,
                 signing: 0.0,
@@ -220,8 +230,26 @@ fn signed_in(region: Region) -> Account {
     }
 }
 
+fn downloading(done: u64) -> Upgrade {
+    Upgrade::Downloading {
+        version: NEW_AFK.into(),
+        done,
+        total: AFK_SIZE,
+    }
+}
+
 impl Inner {
     fn advance(&mut self, seconds: f64) {
+        if let Upgrade::Downloading { done, .. } = &self.snapshot.upgrade {
+            // About four seconds.
+            let done = done + (AFK_SIZE as f64 * seconds / 4.0) as u64;
+            self.snapshot.upgrade = match done {
+                done if done < AFK_SIZE => downloading(done),
+                _ => Upgrade::Ready {
+                    version: NEW_AFK.into(),
+                },
+            };
+        }
         if self.snapshot.account == Account::SigningIn {
             self.signing += seconds;
             if self.signing > 4.0 {
@@ -294,6 +322,24 @@ impl Backend for Demo {
                 inner.snapshot.account = Account::SignedOut;
                 return;
             }
+            Command::CheckUpgrade => {
+                inner.snapshot.upgrade = Upgrade::Available {
+                    version: NEW_AFK.into(),
+                };
+                return;
+            }
+            Command::Upgrade => {
+                if matches!(inner.snapshot.upgrade, Upgrade::Available { .. }) {
+                    inner.snapshot.upgrade = downloading(0);
+                }
+                return;
+            }
+            Command::SetProton { game, proton } => {
+                if let Some(g) = inner.snapshot.games.iter_mut().find(|g| &g.id == game) {
+                    g.proton = proton.clone();
+                }
+                return;
+            }
             _ => {}
         }
         let id = match &command {
@@ -304,7 +350,11 @@ impl Backend for Demo {
             | Command::Resume(g)
             | Command::Cancel(g)
             | Command::Play(g) => g,
-            Command::SignIn(_) | Command::SignOut => return,
+            Command::SignIn(_)
+            | Command::SignOut
+            | Command::SetProton { .. }
+            | Command::CheckUpgrade
+            | Command::Upgrade => return,
         };
         let Some(i) = inner.snapshot.games.iter().position(|g| &g.id == id) else {
             return;
